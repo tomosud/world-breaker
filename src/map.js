@@ -1,0 +1,24 @@
+// 全世界をドラッグ＆ズームできる地図。描画はゲームと同じ地図ワーカーを使う
+import { toM, toLL } from './world.js';
+export class WorldMap {
+  constructor(cv, pool, onPick) {
+    this.cv = cv; this.g = cv.getContext('2d'); this.pool = pool; this.t = new Map(); this.x = .5; this.y = .4; this.z = 2; this.open = false; this.pin = null; this.me = null; let d = null;
+    cv.addEventListener('pointerdown', e => { d = { x: e.offsetX, y: e.offsetY, cx: this.x, cy: this.y, m: 0 }; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointermove', e => { if (!d) return; const s = 256 * 2 ** this.z; d.m = Math.max(d.m, Math.hypot(e.offsetX - d.x, e.offsetY - d.y)); this.x = d.cx - (e.offsetX - d.x) / s; this.y = d.cy - (e.offsetY - d.y) / s; this.fix(); });
+    cv.addEventListener('pointerup', e => { if (d && d.m < 5) { const s = 256 * 2 ** this.z; this.pin = [this.x + (e.offsetX - cv.clientWidth / 2) / s, this.y + (e.offsetY - cv.clientHeight / 2) / s]; onPick(...toLL(...this.pin)); } d = null; });
+    cv.addEventListener('pointercancel', () => { d = null; }); cv.addEventListener('wheel', e => { e.preventDefault(); this.zoom(-e.deltaY * (e.ctrlKey ? .012 : .0035), e.offsetX, e.offsetY); }, { passive: false }); cv.addEventListener('dblclick', e => this.zoom(1, e.offsetX, e.offsetY));
+  }
+  zoom(a, ox = this.cv.clientWidth / 2, oy = this.cv.clientHeight / 2) { const w = ox - this.cv.clientWidth / 2, h = oy - this.cv.clientHeight / 2, s = 256 * 2 ** this.z, px = this.x + w / s, py = this.y + h / s; this.z = Math.max(1, Math.min(16, this.z + a)); const q = 256 * 2 ** this.z; this.x = px - w / q; this.y = py - h / q; this.fix(); }
+  fix() { this.x = ((this.x % 1) + 1) % 1; this.y = Math.max(.02, Math.min(.98, this.y)); }
+  show(lat, lon) { [this.x, this.y] = toM(lat, lon); this.me = [this.x, this.y]; this.z = Math.max(this.z, 4); this.pin = null; this.open = true; this.loop(); }
+  loop() { if (!this.open) return; this.draw(); requestAnimationFrame(() => this.loop()); }
+  tile(z, x, y) { const k = `${z}/${x}/${y}`; let t = this.t.get(k); if (!t) { const w = this.pool.pick(z, x, y); if (w.busy > 7) return null; t = {}; this.t.set(k, t); this.pool.call(w, { op: 'map', z, x, y, res: 512 }).then(r => Object.assign(t, r), () => setTimeout(() => this.t.delete(k), 3000)); if (this.t.size > 220) { const [o, v] = this.t.entries().next().value; v.bmp?.close(); this.t.delete(o); } } else { this.t.delete(k); this.t.set(k, t); } return t.bmp ? t : null; }
+  draw() {
+    const { cv, g } = this, r = Math.min(2, devicePixelRatio), W = cv.clientWidth, H = cv.clientHeight; if (cv.width !== W * r || cv.height !== H * r) { cv.width = W * r; cv.height = H * r; } g.setTransform(r, 0, 0, r, 0, 0); g.fillStyle = '#0d1722'; g.fillRect(0, 0, W, H);
+    const z = Math.max(0, Math.min(14, Math.round(this.z))), n = 2 ** z, s = 256 * 2 ** (this.z - z), L = this.x * n - W / 2 / s, T = this.y * n - H / 2 / s, lab = [];
+    for (let j = Math.floor(T); j < T + H / s; j++) for (let i = Math.floor(L); i < L + W / s; i++) { if (j < 0 || j >= n) continue; const xi = ((i % n) + n) % n; let t = this.tile(z, xi, j); const X = (i - L) * s, Y = (j - T) * s; if (t) { g.drawImage(t.bmp, X, Y, s + .6, s + .6); for (const p of t.places) lab.push([p, (p.x * n - xi + i - L) * s, (p.y * n - T) * s]); } else for (let q = 1; q < 5 && z - q >= 0; q++) { const f = 2 ** q, p = this.t.get(`${z - q}/${xi >> q}/${j >> q}`); if (p?.bmp) { const u = 512 / f; g.drawImage(p.bmp, (xi % f) * u, (j % f) * u, u, u, X, Y, s + .6, s + .6); break; } } }
+    const O = { continent: 0, country: 1, city: 2, province: 5, state: 5, town: 3, island: 4, village: 6, suburb: 6, quarter: 7, neighbourhood: 8, hamlet: 9 }, used = []; lab.sort((a, b) => (O[a[0].c] ?? 9) - (O[b[0].c] ?? 9) || a[0].r - b[0].r); g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+    for (const [p, x, y] of lab) { if (used.length > 70) break; const o = O[p.c] ?? 9; if ((o === 0 && z > 2) || (o === 5) || (o === 1 && z > 7)) continue; const f = o < 2 ? 14 : o === 2 ? 13 : 11.5; g.font = `${o < 3 ? 600 : 500} ${f}px system-ui,-apple-system,"Hiragino Sans",sans-serif`; const w = g.measureText(p.n).width / 2 + 5; if (x < -40 || y < -20 || x > W + 40 || y > H + 20 || used.some(u => Math.abs(u[0] - x) < u[2] + w && Math.abs(u[1] - y) < 17)) continue; used.push([x, y, w]); g.lineWidth = 3; g.strokeStyle = 'rgba(8,16,26,.85)'; g.strokeText(p.n, x, y); g.fillStyle = o < 2 ? '#ffd9a0' : o === 2 ? '#fff' : '#b9c8d6'; g.fillText(p.n, x, y); }
+    const dot = (m, c, R) => { let dx = m[0] - this.x; dx -= Math.round(dx); const x = W / 2 + dx * n * s, y = H / 2 + (m[1] - this.y) * n * s; g.beginPath(); g.arc(x, y, R, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 2.5; g.strokeStyle = '#fff'; g.stroke(); }; if (this.me) dot(this.me, '#37b6ff', 6); if (this.pin) dot(this.pin, '#ff5a3c', 8);
+  }
+}

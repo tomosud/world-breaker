@@ -1,0 +1,201 @@
+// 建物を「割れ目の入った柱×階層」のかたまりに分解し、欠けさせ、支えを失えば崩落させる
+import * as THREE from '../vendor/three.module.min.js';
+import earcut from '../vendor/earcut.min.js';
+import { MeshBuf, hash, inPoly } from './meshbuf.js';
+import { buildGeo } from './world.js';
+import { buildingMat, simple } from './shaders.js';
+
+const mb = new MeshBuf(40000, 60000);
+
+function clip(poly, px, pz, qx, qz, tag) { // poly: [x,z,tag]… 半平面で切る。tag は「その頂点から出る辺」の素性
+  const o = [], n = poly.length, dx = qx - px, dz = qz - pz, L = Math.hypot(dx, dz);
+  for (let i = 0; i < n; i += 3) {
+    const j = (i + 3) % n, ax = poly[i], az = poly[i + 1], bx = poly[j], bz = poly[j + 1], da = (dx * (az - pz) - dz * (ax - px)) / L, db = (dx * (bz - pz) - dz * (bx - px)) / L;
+    if (da >= 0) o.push(ax, az, poly[i + 2]);
+    if ((da >= 0) !== (db >= 0)) { const t = da / (da - db); o.push(ax + (bx - ax) * t, az + (bz - az) * t, da >= 0 ? tag : poly[i + 2]); }
+  }
+  return o;
+}
+const area3 = p => { let s = 0; for (let i = 0, n = p.length, j = n - 3; i < n; j = i, i += 3) s += p[j] * p[i + 1] - p[i] * p[j + 1]; return s / 2; };
+
+export class Broken {
+  constructor(w, c, i) {
+    this.w = w; const m = c.meta, o = i * 16; this.key = w.bkey(c, i); this.ox = c.ox; this.oz = c.oz; this.gy = m[o + 1]; this.y0 = m[o + 2]; this.y1 = m[o + 3]; this.cx = m[o + 4]; this.cz = m[o + 5]; this.rad = m[o + 6];
+    this.C = [m[o + 11] >> 16 & 255, m[o + 11] >> 8 & 255, m[o + 11] & 255]; this.style = m[o + 12]; this.seed = m[o + 13]; this.mh = m[o + 15]; const ar = Math.max(4, m[o + 14]);
+    this.R = w.rings(c, i).map(r => r.slice()); this.base = this.mh ? this.y0 : this.gy; const H = this.y1 - this.base, r = this.R[0];
+    let bl = 0, ang = 0; for (let k = 0; k < r.length; k += 2) { const j = (k + 2) % r.length, a = r[j] - r[k], b = r[j + 1] - r[k + 1], l = a * a + b * b; if (l > bl) { bl = l; ang = Math.atan2(b, a); } }
+    const cs = this.cs = Math.cos(ang), sn = this.sn = Math.sin(ang); let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
+    for (let k = 0; k < r.length; k += 2) { const a = r[k] * cs + r[k + 1] * sn, b = -r[k] * sn + r[k + 1] * cs; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); }
+    let S = Math.min(13, Math.max(2.4, Math.sqrt(ar) / 5.2)); while (Math.ceil((a1 - a0) / S) * Math.ceil((b1 - b0) / S) > 420) S *= 1.15;
+    const nx = this.nx = Math.max(1, Math.round((a1 - a0) / S)), nz = this.nz = Math.max(1, Math.round((b1 - b0) / S)); this.a0 = a0; this.b0 = b0; this.sa = (a1 - a0) / nx; this.sb = (b1 - b0) / nz; this.S = S;
+    let lh = Math.min(12, Math.max(2.6, S * .85)); if (H / lh * nx * nz > 2600) lh = H * nx * nz / 2600; const nl = this.nl = Math.max(1, Math.round(H / lh)); this.lh = H / nl;
+    const sd = this.key % 9973, G = (i, j) => { // 割れ目が直線にならないよう格子点をずらす
+      const a = a0 + (i === 0 ? -1 : i === nx ? nx * this.sa + 1 : (i + (hash(i, j, sd) - .5) * .62) * this.sa), b = b0 + (j === 0 ? -1 : j === nz ? nz * this.sb + 1 : (j + (hash(i, j, sd + 7) - .5) * .62) * this.sb); return [a * cs - b * sn, a * sn + b * cs];
+    };
+    // 外周の頂点に辺番号を付けておく（窓模様の連続性のため）
+    this.E = []; const T = this.R.map(r => { const p = []; let u = 0; for (let k = 0; k < r.length; k += 2) { const j = (k + 2) % r.length; p.push(r[k], r[k + 1], this.E.length); this.E.push([r[k], r[k + 1], u]); u += Math.hypot(r[j] - r[k], r[j + 1] - r[k + 1]); } return p; });
+    this.cols = new Array(nx * nz).fill(null); this.list = [];
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const Q = [G(i, j), G(i + 1, j), G(i + 1, j + 1), G(i, j + 1)], P = []; let A = 0;
+      for (const t of T) { let p = t; for (let e = 0; e < 4 && p.length; e++) p = clip(p, ...Q[e], ...Q[(e + 1) & 3], -1 - e); if (p.length >= 9) { const q = area3(p); if (Math.abs(q) > .05) { P.push(p); A += q; } } }
+      if (A < .4) continue; const flat = [], ho = []; let sx = 0, sz = 0, n = 0; for (const p of P) { if (flat.length) ho.push(flat.length / 2); for (let e = 0; e < p.length; e += 3) { flat.push(p[e], p[e + 1]); if (p === P[0]) { sx += p[e]; sz += p[e + 1]; n++; } } }
+      const col = { i, j, P, A, flat, tri: null, ho, cx: sx / n, cz: sz / n, n: this.list.length }; this.cols[j * nx + i] = col; this.list.push(col);
+    }
+    this.nc = this.list.length; this.alive = new Uint8Array(this.nc * nl).fill(1); this.total = this.left = this.alive.length; this.mesh = null; this.counted = false; this.dirty = true; this.used = 0;
+  }
+  dispose() { if (this.mesh) { this.mesh.removeFromParent(); this.mesh.geometry.dispose(); this.mesh = null; } }
+  ly(k, x, z) { return k <= 0 ? this.y0 : k >= this.nl ? this.y1 : this.base + (k + (hash(Math.round(x * 16), Math.round(z * 16), k) - .5) * .5) * this.lh; }
+  nb(c, e) { const i = c.i + (e === 1 ? 1 : e === 3 ? -1 : 0), j = c.j + (e === 2 ? 1 : e === 0 ? -1 : 0); return i < 0 || j < 0 || i >= this.nx || j >= this.nz ? null : this.cols[j * this.nx + i]; }
+  cap(c, k, up, kind) {
+    if (!c.tri) { c.tri = earcut(c.flat, c.ho.length ? c.ho : undefined); const f = c.flat, T = c.tri; for (let i = 0; i < T.length; i += 3) { const [a, b, d] = [T[i], T[i + 1], T[i + 2]]; if ((f[b * 2 + 1] - f[a * 2 + 1]) * (f[d * 2] - f[a * 2]) - (f[b * 2] - f[a * 2]) * (f[d * 2 + 1] - f[a * 2 + 1]) < 0) { T[i + 1] = d; T[i + 2] = b; } } }
+    mb.kind = kind; const f = c.flat, b = mb.nv; for (let i = 0; i < f.length; i += 2) mb.v(f[i], this.ly(k, f[i], f[i + 1]), f[i + 1], 0, up ? 1 : -1, 0, f[i], f[i + 1]);
+    for (let i = 0; i < c.tri.length; i += 3) up ? mb.tri(b + c.tri[i], b + c.tri[i + 1], b + c.tri[i + 2]) : mb.tri(b + c.tri[i], b + c.tri[i + 2], b + c.tri[i + 1]);
+  }
+  geo(M, rubble) {
+    mb.reset(); mb.style = this.style; mb.seed = this.seed; const nl = this.nl;
+    for (const c of this.list) for (let k = 0; k < nl; k++) {
+      if (!M[c.n * nl + k]) continue;
+      for (const p of c.P) for (let e = 0, n = p.length; e < n; e += 3) {
+        const t = p[e + 2], j = (e + 3) % n, ax = p[e], az = p[e + 1], bx = p[j], bz = p[j + 1];
+        if (t >= 0) { mb.kind = 0; mb.color(...this.C); const E = this.E[t], u = E[2] + Math.hypot(ax - E[0], az - E[1]); mb.wall(ax, az, bx, bz, this.ly(k, ax, az), this.ly(k, bx, bz), this.ly(k + 1, ax, az), this.ly(k + 1, bx, bz), u, u + Math.hypot(bx - ax, bz - az), this.gy); }
+        else { const q = this.nb(c, -1 - t); if (!q || M[q.n * nl + k]) continue; mb.kind = 2; const u = ax * this.cs + az * this.sn + ax; mb.wall(ax, az, bx, bz, this.ly(k, ax, az), this.ly(k, bx, bz), this.ly(k + 1, ax, az), this.ly(k + 1, bx, bz), u, u + Math.hypot(bx - ax, bz - az), this.gy); }
+      }
+      if (k === nl - 1) { mb.color(...this.C.map(v => v * .4 + 85)); this.cap(c, k + 1, true, 1); } else if (!M[c.n * nl + k + 1]) this.cap(c, k + 1, true, 2);
+      if (k > 0 ? !M[c.n * nl + k - 1] : this.mh || !rubble) this.cap(c, k, false, 2);
+    }
+    if (rubble && !this.mh && this.style !== 4) { // 瓦礫の山
+      const hr = Math.min(5, .6 + (this.y1 - this.gy) * .045), g = this.gy;
+      for (const c of this.list) if (!M[c.n * nl]) {
+        const f = c.P[0], hy = (x, z) => g + .1 + hash(Math.round(x * 16), Math.round(z * 16), 3) * hr * .7, top = g + hr * (.5 + hash(c.n, 5) * .9); mb.kind = 2; mb.color(...this.C);
+        for (let e = 0; e < f.length; e += 3) { const j = (e + 3) % f.length, ax = f[e], az = f[e + 1], bx = f[j], bz = f[j + 1], ya = hy(ax, az), yb = hy(bx, bz); mb.wall(ax, az, bx, bz, this.y0, this.y0, ya, yb, 0, 1, g);
+          const ux = bx - ax, uy = yb - ya, uz = bz - az, vx = c.cx - ax, vy = top - ya, vz = c.cz - az; let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = -Math.sign(ny || 1) * -1 / (Math.hypot(nx, ny, nz) || 1); nx *= l; ny *= l; nz *= l;
+          const a = mb.v(ax, ya, az, nx, ny, nz, ax, az), b = mb.v(bx, yb, bz, nx, ny, nz, bx, bz), d = mb.v(c.cx, top, c.cz, nx, ny, nz, c.cx, c.cz); mb.tri(a, d, b); }
+      }
+    }
+    return buildGeo(mb.out());
+  }
+  remesh() {
+    this.dirty = false; const g = this.geo(this.alive, true); if (!this.mesh) { this.mesh = new THREE.Mesh(g, buildingMat); this.mesh.position.set(this.ox, 0, this.oz); this.mesh.castShadow = this.mesh.receiveShadow = true; this.w.scene.add(this.mesh); } else { this.mesh.geometry.dispose(); this.mesh.geometry = g; }
+    this.mesh.visible = g.index.count > 0;
+  }
+  colAt(x, z) { const a = x * this.cs + z * this.sn - this.a0, b = -x * this.sn + z * this.cs - this.b0, i = Math.floor(a / this.sa), j = Math.floor(b / this.sb); return i < 0 || j < 0 || i >= this.nx || j >= this.nz ? null : this.cols[j * this.nx + i]; }
+  solid(x, y, z) { if (y < this.y0 || y > this.y1) return false; const c = this.colAt(x, z); if (!c) return false; const k = Math.max(0, Math.min(this.nl - 1, Math.floor((y - this.base) / this.lh))); return !!this.alive[c.n * this.nl + k] && inPoly(this.R, x, z); }
+  topUnder(x, y, z) { const c = this.colAt(x, z); if (!c || !inPoly(this.R, x, z)) return -1e9; for (let k = Math.min(this.nl - 1, Math.floor((y - this.base) / this.lh)); k >= 0; k--) if (this.alive[c.n * this.nl + k]) return this.base + (k + 1) * this.lh; return this.gy + .5; }
+  ray(x, y, z, d, T) {
+    if (!this.left) return T; const qx = this.cx - x, qz = this.cz - z, dh = Math.hypot(d.x, d.z), st = Math.min(this.S, this.lh) * .3; let t0 = 0, t1 = T;
+    if (dh > .01) { const tc = (qx * d.x + qz * d.z) / dh / dh, h = this.rad / dh; t0 = Math.max(0, tc - h); t1 = Math.min(T, tc + h); }
+    if (Math.abs(d.y) > 1e-4) { const a = (this.y0 - y) / d.y, b = (this.y1 - y) / d.y; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); } else if (y < this.y0 || y > this.y1) return T;
+    for (let t = t0; t < t1; t += st) if (this.solid(x + d.x * t, y + d.y * t, z + d.z * t)) return t; return T;
+  }
+  hit(x, y, z, r, out) { // 球で削る。座標はセル相対
+    let n = 0; const nl = this.nl, R = r + this.S * .3;
+    for (const c of this.list) { const dx = c.cx - x, dz = c.cz - z, h = dx * dx + dz * dz; if (h > R * R) continue; for (let k = 0; k < nl; k++) { const q = c.n * nl + k; if (!this.alive[q]) continue; const yy = this.base + (k + .5) * this.lh, dy = Math.max(0, Math.abs(yy - y) - this.lh * .4), D = Math.sqrt(h + dy * dy); if (D < R * (.72 + .36 * hash(q, 77))) { this.alive[q] = 0; n++; out.push(c, k); } } }
+    if (n) { this.left -= n; this.dirty = true; } return n;
+  }
+  unsupported() { // 支えを失った部分を連結成分ごとに返す
+    const nl = this.nl, A = this.alive, N = A.length, S = new Uint8Array(N), Q = []; for (const c of this.list) if (A[c.n * nl]) { S[c.n * nl] = 1; Q.push(c.n * nl); }
+    const need = this.style === 4 ? .15 : .34; let lost = nl;
+    for (let k = 0; k < nl; k++) { // 下の階から順に、柱→はり出し（2 マスまで）で支持を伝える
+      if (k) for (const c of this.list) { const q = c.n * nl + k; if (A[q] && S[q - 1]) S[q] = 1; }
+      for (let s = 0; s < 2; s++) { const add = []; for (const c of this.list) { const q = c.n * nl + k; if (A[q] && !S[q]) for (let e = 0; e < 4; e++) { const b = this.nb(c, e); if (b && S[b.n * nl + k]) { add.push(q); break; } } } for (const q of add) S[q] = 1; }
+      let n = 0; for (const c of this.list) n += S[c.n * nl + k]; if (n < this.nc * need && k < nl - 1) { lost = k; break; }
+    }
+    if (lost < nl) for (const c of this.list) for (let k = lost + 1; k < nl; k++) S[c.n * nl + k] = 0;
+    const seen = new Uint8Array(N), comps = [];
+    for (let s = 0; s < N; s++) {
+      if (!A[s] || S[s] || seen[s]) continue; const q = [s], L = []; seen[s] = 1;
+      while (q.length) { const v = q.pop(); L.push(v); const c = this.list[v / nl | 0], k = v % nl, t = p => { if (A[p] && !S[p] && !seen[p]) { seen[p] = 1; q.push(p); } }; if (k) t(v - 1); if (k < nl - 1) t(v + 1); for (let e = 0; e < 4; e++) { const b = this.nb(c, e); if (b) t(b.n * nl + k); } }
+      comps.push(L);
+    }
+    return comps;
+  }
+}
+
+class Falling {
+  constructor(B, L) {
+    this.B = B; this.M = new Uint8Array(B.alive.length); let x = 0, z = 0, y = 1e9; for (const q of L) { this.M[q] = 1; B.alive[q] = 0; const c = B.list[q / B.nl | 0]; x += c.cx; z += c.cz; y = Math.min(y, q % B.nl); }
+    B.left -= L.length; B.dirty = true; this.n = this.n0 = L.length; x /= L.length; z /= L.length; this.px = x; this.pz = z; this.py = B.base + y * B.lh; let sx = 0, sz = 0, n = 0; for (const c of B.list) if (B.alive[c.n * B.nl + Math.max(0, y - 1)]) { sx += c.cx; sz += c.cz; n++; }
+    const dx = n ? x - sx / n : hash(L.length, y) - .5, dz = n ? z - sz / n : hash(y, L.length) - .5, l = Math.hypot(dx, dz) || 1; this.ax = new THREE.Vector3(dz / l, 0, -dx / l); this.lean = Math.min(.05, l / B.rad * .12) + .006; this.ang = 0; this.v = 0; this.drop = 0;
+    this.g = new THREE.Group(); this.mesh = new THREE.Mesh(B.geo(this.M, false), buildingMat); this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.position.set(-x, -this.py, -z); this.g.add(this.mesh); this.g.position.set(B.ox + x, this.py, B.oz + z); B.w.scene.add(this.g); this.t = 0;
+  }
+  step(dt, D) {
+    const B = this.B, nl = B.nl; this.t += dt; this.v += 17 * dt; this.drop += this.v * dt; this.lean *= 1 + dt * 1.1; this.ang = Math.min(.42, this.ang + this.lean * dt); const gone = []; let low = 1e9;
+    for (const c of B.list) {
+      let k = 0; const o = c.n * nl; while (k < nl && !this.M[o + k]) k++; if (k === nl) continue; let s = k - 1; while (s >= 0 && !B.alive[o + s]) s--;
+      let gap = B.base + k * B.lh - (s >= 0 ? B.base + (s + 1) * B.lh : B.gy); if (B.mh && s < 0) gap = B.y0 - B.gy + k * B.lh;
+      while (k < nl && this.drop > gap) { if (this.M[o + k]) { this.M[o + k] = 0; this.n--; gone.push(c, k); if (s >= 0 && hash(o + k, this.n) < .8) { B.alive[o + s] = 0; B.left--; B.dirty = true; gone.push(c, s); s--; while (s >= 0 && !B.alive[o + s]) s--; } } k++; gap += B.lh; }
+      low = Math.min(low, gap);
+    }
+    if (gone.length) { this.v = Math.max(5, this.v * .9); D.crushed(B, gone, this); if (this.n > 0) { this.mesh.geometry.dispose(); this.mesh.geometry = B.geo(this.M, false); } }
+    this.g.position.y = this.py - this.drop; this.g.quaternion.setFromAxisAngle(this.ax, this.ang); return this.n > 0 && this.t < 30;
+  }
+  end() { this.g.removeFromParent(); this.mesh.geometry.dispose(); }
+}
+
+const ND = 2400;
+export class Destruction {
+  constructor(w, fx, audio) {
+    this.w = w; this.fx = fx; this.audio = audio; this.q = []; this.fall = []; this.dirty = new Set(); this.check = new Set(); this.time = 0; this.shake = 0; this.score = { cells: 0, blds: 0, tons: 0, trees: 0 }; this.onBreak = () => { };
+    const g = new THREE.BoxGeometry(1, 1, 1, 1, 1, 1).toNonIndexed(), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); p.setXYZ(i, x * (.7 + hash(x * 9, y * 9, z * 9) * .6), y * (.6 + hash(y * 9, z * 9, x * 9) * .7), z * (.7 + hash(z * 9, x * 9, y * 9) * .6)); } g.computeVertexNormals();
+    this.im = new THREE.InstancedMesh(g, simple({}, 'float n=vn(vWP.xz*3.+vWP.y*2.); diffuseColor.rgb*=.65+.6*n;', 'debris'), ND); this.im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(ND * 3), 3); this.im.instanceMatrix.array.fill(0); this.im.frustumCulled = false; this.im.castShadow = this.im.receiveShadow = true; w.scene.add(this.im);
+    this.dp = new Float32Array(ND * 3); this.dv = new Float32Array(ND * 3); this.da = new Float32Array(ND * 4); this.ds = new Float32Array(ND * 3); this.dw = new Float32Array(ND); this.dg = new Float32Array(ND); this.on = new Uint8Array(ND); this.head = 0; this.attract = []; this.m4 = new THREE.Matrix4(); this.qt = new THREE.Quaternion(); this.v1 = new THREE.Vector3(); this.v2 = new THREE.Vector3(); this.v3 = new THREE.Vector3();
+  }
+  reset() { this.q.length = 0; for (const f of this.fall) f.end(); this.fall.length = 0; this.dirty.clear(); this.check.clear(); this.on.fill(0); this.im.instanceMatrix.array.fill(0); this.im.instanceMatrix.needsUpdate = true; this.attract.length = 0; }
+  chunk(x, y, z, vx, vy, vz, s, c) {
+    const i = this.head; this.head = (i + 1) % ND; const a = i * 3; this.dp[a] = x; this.dp[a + 1] = y; this.dp[a + 2] = z; this.dv[a] = vx; this.dv[a + 1] = vy; this.dv[a + 2] = vz; const r = Math.random; this.ds[a] = s * (.5 + r()); this.ds[a + 1] = s * (.25 + r() * .6); this.ds[a + 2] = s * (.5 + r() * .9);
+    this.v1.set(r() - .5, r() - .5, r() - .5).normalize(); this.da.set([this.v1.x, this.v1.y, this.v1.z, r() * 6], i * 4); this.dw[i] = (r() - .5) * 9; this.dg[i] = this.w.heightAt(x + vx * .8, z + vz * .8); this.on[i] = 1; const k = .75 + r() * .4; this.im.instanceColor.array.set([Math.pow(c[0] / 255, 2.2) * k, Math.pow(c[1] / 255, 2.2) * k, Math.pow(c[2] / 255, 2.2) * k], a); this.im.instanceColor.needsUpdate = true;
+  }
+  get(c, i) { let B = c.broken[i]; if (!B) { B = new Broken(this.w, c, i); c.broken[i] = B; this.w.broken.set(B.key, B); B.remesh(); if (c.mesh) this.w.hide(c, i); } B.used = this.time; return B; }
+  blast(p, r, o = {}) { // 半径 r の爆発。距離に応じて波のように伝わる
+    const L = this.w.near(p.x, p.z, r * 1.15 + 2); for (const [c, i] of L) { const m = c.meta, a = i * 16; if (p.y - r * 1.15 > m[a + 3] || p.y + r * 1.15 < m[a + 2]) continue; const d = Math.hypot(m[a + 4] + c.ox - p.x, m[a + 5] + c.oz - p.z) - m[a + 6]; this.q.push({ c, i, x: p.x, y: p.y, z: p.z, r, at: this.time + Math.max(0, d) / 260, k: o.kick ?? 1 }); }
+    if (r > 2.5) this.w.fellTrees(p.x, p.z, r * .9, (x, y, z) => { if (y < p.y - r || y > p.y + r) return; this.score.trees++; const a = Math.atan2(z - p.z, x - p.x), s = 12 + Math.random() * 14; for (let j = 0; j < 2; j++) this.chunk(x, y + 2 + j * 2, z, Math.cos(a) * s, 8 + Math.random() * 10, Math.sin(a) * s, 1.1, j ? [70, 104, 48] : [96, 74, 52]); });
+  }
+  debris(B, gone, x, y, z, kick) {
+    const nl = B.nl, n = gone.length / 2, lim = Math.min(n, 46), st = n / lim; let vol = 0; for (let i = 0; i < gone.length; i += 2) vol += gone[i].A * B.lh; this.score.cells += n; this.score.tons += vol * .35;
+    for (let q = 0; q < lim; q++) { const i = Math.floor(q * st) * 2, c = gone[i], k = gone[i + 1], cx = B.ox + c.cx, cy = B.base + (k + .5) * B.lh, cz = B.oz + c.cz; let dx = cx - x, dy = cy - y, dz = cz - z; const l = Math.hypot(dx, dy, dz) || 1, pc = n < 12 ? 3 : 1; for (let j = 0; j < pc; j++) { const s = kick * (7 + Math.random() * 20), J = () => (Math.random() - .5) * 9; this.chunk(cx + J() * .15 * B.S * .5, cy + J() * .1 * B.lh * .4, cz + J() * .15 * B.S * .5, dx / l * s + J(), dy / l * s + 4 + Math.random() * 9 * kick, dz / l * s + J(), Math.min(4.2, B.S * (.25 + Math.random() * .3)), Math.random() < .5 ? B.C : [122, 116, 108]); } }
+    const pf = Math.min(9, 2 + n / 12); for (let q = 0; q < pf; q++) { const i = Math.floor(Math.random() * n) * 2, c = gone[i]; this.fx.dust(B.ox + c.cx, B.base + (gone[i + 1] + .5) * B.lh, B.oz + c.cz, B.S * 1.3 + 2, B.C); }
+    this.tally(B);
+  }
+  above(B) { // 上に載っている別棟（塔の上層など）も、下を失えば落ちる
+    if (B.style === 4) return; const X = B.ox + B.cx, Z = B.oz + B.cz;
+    for (const [c, i] of this.w.near(X, Z, B.rad)) {
+      const m = c.meta, a = i * 16, y0 = m[a + 2]; if (m[a + 15] < 2 || m[a + 12] === 4 || y0 < B.y0 || y0 > B.y1 + 4) continue; const b = c.broken[i]; if (b && (b === B || !b.left)) continue;
+      const x = m[a + 4], z = m[a + 5], r = this.w.rings(c, i)[0]; let s = +this.w.solidAt(x + c.ox, y0 - 1, z + c.oz), n = 1; const st = Math.max(2, Math.ceil(r.length / 12) * 2); for (let q = 0; q < r.length; q += st) { n++; s += +this.w.solidAt(x + (r[q] - x) * .8 + c.ox, y0 - 1, z + (r[q + 1] - z) * .8 + c.oz); }
+      if (s / n > .3) continue; const T = this.get(c, i), L = []; for (let q = 0; q < T.alive.length; q++) if (T.alive[q]) L.push(q); if (L.length) { this.fall.push(new Falling(T, L)); this.dirty.add(T); this.check.add(T); }
+    }
+  }
+  tally(B) { if (!B.counted && B.left < B.total * .35) { B.counted = true; if (B.style !== 4) { this.score.blds++; this.onBreak(B); } } }
+  crushed(B, gone, f) {
+    let y = 1e9, vol = 0; for (let i = 0; i < gone.length; i += 2) { y = Math.min(y, B.base + gone[i + 1] * B.lh); vol += gone[i].A * B.lh; } y = Math.max(B.gy, y - f.drop); const n = gone.length / 2; this.score.cells += n; this.score.tons += vol * .35;
+    const lim = Math.min(26, n * 2); for (let q = 0; q < lim; q++) { const c = gone[Math.floor(Math.random() * n) * 2], a = Math.atan2(c.cz - B.cz, c.cx - B.cx) + (Math.random() - .5) * 1.4, s = 5 + Math.random() * Math.min(24, 8 + B.rad * .4); this.chunk(B.ox + c.cx, y + Math.random() * B.lh, B.oz + c.cz, Math.cos(a) * s, 3 + Math.random() * 9, Math.sin(a) * s, Math.min(4, B.S * (.25 + Math.random() * .35)), Math.random() < .5 ? B.C : [126, 120, 112]); }
+    const pf = Math.min(12, 2 + n / 8); for (let q = 0; q < pf; q++) { const c = gone[Math.floor(Math.random() * n) * 2], a = Math.atan2(c.cz - B.cz, c.cx - B.cx), s = 5 + Math.random() * 14 + Math.min(10, B.rad * .2); this.fx.dust(B.ox + c.cx, y + 2, B.oz + c.cz, Math.min(26, B.S * 1.7 + 3 + B.rad * .12), B.C, Math.cos(a) * s, 1 + Math.random() * 4, Math.sin(a) * s); }
+    const d = Math.hypot(B.ox + B.cx - this.w.eye.x, B.oz + B.cz - this.w.eye.z); this.shake = Math.max(this.shake, Math.min(1, vol / 2500) * 60 / (60 + d)); this.audio.crush(Math.min(1, vol / 3000), d); this.tally(B);
+  }
+  step(dt) {
+    this.time += dt; const t0 = performance.now(); let n = 0;
+    if (this.q.length) { this.q.sort((a, b) => a.at - b.at); while (this.q.length && this.q[0].at <= this.time && performance.now() - t0 < 6) {
+      const q = this.q.shift(); let { c, i } = q; if (c.dead) { const k = this.w.bkey(c, i), b = this.w.broken.get(k); if (!b) continue; c = null; q.B = b; }
+      if (c && !c.broken[i] && !this.touches(c, i, q)) continue; const B = q.B || this.get(c, i); if (!B.left) continue; const out = []; if (!B.hit(q.x - B.ox, q.y, q.z - B.oz, q.r, out)) continue; this.dirty.add(B); this.check.add(B); this.debris(B, out, q.x, q.y, q.z, q.k);
+    } }
+    for (const B of this.check) { if (performance.now() - t0 > 8 && n) break; n++; this.check.delete(B); this.above(B); if (!B.left) continue; for (const L of B.unsupported()) { if (L.length < 4) { const g = []; for (const q of L) { B.alive[q] = 0; g.push(B.list[q / B.nl | 0], q % B.nl); } B.left -= L.length; B.dirty = true; this.debris(B, g, B.ox + B.cx, B.y1 + 20, B.oz + B.cz, .25); } else { this.fall.push(new Falling(B, L)); if (L.length > 60) this.audio.groan(Math.hypot(B.ox + B.cx - this.w.eye.x, B.oz + B.cz - this.w.eye.z)); } this.dirty.add(B); } }
+    this.fall = this.fall.filter(f => { if (f.step(Math.min(dt, .05), this)) { if (f.B.dirty) this.dirty.add(f.B); return true; } f.end(); this.dirty.add(f.B); this.check.add(f.B); return false; });
+    for (const B of this.dirty) { if (performance.now() - t0 > 13) break; this.dirty.delete(B); if (B.dirty) B.remesh(); }
+    if (this.w.broken.size > 700) { let o = null; for (const b of this.w.broken.values()) if (b.mesh && !this.fall.some(f => f.B === b) && (!o || b.used < o.used)) o = b; if (o && o.used < this.time - 20) { o.alive.fill(0); o.left = 0; o.dispose(); } }
+    this.stepDebris(dt);
+  }
+  touches(c, i, q) {
+    const m = c.meta, a = i * 16, x = q.x - c.ox, z = q.z - c.oz, dy = Math.max(m[a + 2] - q.y, 0, q.y - m[a + 3]); if (dy > q.r) return false; const r2 = q.r * q.r - dy * dy, R = this.w.rings(c, i); if (inPoly(R, x, z)) return true;
+    for (const r of R) for (let i = 0, n = r.length, j = n - 2; i < n; j = i, i += 2) { const ex = r[i] - r[j], ez = r[i + 1] - r[j + 1], t = Math.max(0, Math.min(1, ((x - r[j]) * ex + (z - r[j + 1]) * ez) / (ex * ex + ez * ez || 1))), fx = r[j] + ex * t - x, fz = r[j + 1] + ez * t - z; if (fx * fx + fz * fz < r2) return true; } return false;
+  }
+  stepDebris(dt) {
+    const { dp, dv, da, ds, dw, dg, on } = this; let any = 0, lo = ND, hi = 0; const M = this.im.instanceMatrix.array;
+    for (let i = 0; i < ND; i++) {
+      if (!on[i]) continue; any = 1; const a = i * 3; dv[a + 1] -= 17 * dt; const dr = 1 - dt * .12; dv[a] *= dr; dv[a + 2] *= dr;
+      for (const p of this.attract) { const x = p.x - dp[a], y = p.y - dp[a + 1], z = p.z - dp[a + 2], d2 = x * x + y * y + z * z; if (d2 < p.r * p.r) { const d = Math.sqrt(d2) + 1, f = p.f * dt * Math.min(1, 30 / d) / d; dv[a] += x * f - z * f * .7; dv[a + 1] += y * f; dv[a + 2] += z * f + x * f * .7; if (d < 5) { on[i] = 0; ds[a] = ds[a + 1] = ds[a + 2] = 0; } } }
+      dp[a] += dv[a] * dt; dp[a + 1] += dv[a + 1] * dt; dp[a + 2] += dv[a + 2] * dt; da[i * 4 + 3] += dw[i] * dt; const h = ds[a + 1] * .3;
+      if (dp[a + 1] < dg[i] + h) { const g = this.w.heightAt(dp[a], dp[a + 2]); dg[i] = g; if (dp[a + 1] < g + h) { dp[a + 1] = g + h; const v = -dv[a + 1]; if (v > 14 && Math.random() < .3) this.fx.dust(dp[a], g + .5, dp[a + 2], ds[a] * 1.4 + .8, [150, 142, 130]); if (v < 2.2) { on[i] = 0; } dv[a + 1] = v * .3; dv[a] *= .62; dv[a + 2] *= .62; dw[i] *= .5; } }
+      this.v1.set(dp[a], dp[a + 1], dp[a + 2]); this.v2.set(da[i * 4], da[i * 4 + 1], da[i * 4 + 2]); this.qt.setFromAxisAngle(this.v2, da[i * 4 + 3]); this.v3.set(ds[a], ds[a + 1], ds[a + 2]); this.m4.compose(this.v1, this.qt, this.v3).toArray(M, i * 16); lo = Math.min(lo, i); hi = i;
+    }
+    if (any) { this.im.instanceMatrix.clearUpdateRanges(); this.im.instanceMatrix.addUpdateRange(lo * 16, (hi - lo + 1) * 16); this.im.instanceMatrix.needsUpdate = true; }
+  }
+}

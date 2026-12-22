@@ -1,0 +1,19 @@
+export class Audio { // すべて WebAudio で合成（音声ファイルなし）
+  constructor() { this.on = true; this.last = {}; }
+  start() {
+    if (this.c) { this.c.resume(); return; } const c = this.c = new (window.AudioContext || window.webkitAudioContext)(), n = c.sampleRate * 2, b = this.nb = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); let l = 0; for (let i = 0; i < n; i++) { const w = Math.random() * 2 - 1; l = l * .96 + w * .04; d[i] = w * .35 + l * 2.6; }
+    this.m = c.createGain(); this.m.gain.value = this.on ? .7 : 0; const k = c.createDynamicsCompressor(); k.threshold.value = -16; k.ratio.value = 8; this.m.connect(k).connect(c.destination);
+    const loop = (t, f, q) => { const s = c.createBufferSource(); s.buffer = b; s.loop = true; const fl = c.createBiquadFilter(); fl.type = t; fl.frequency.value = f; fl.Q.value = q; const g = c.createGain(); g.gain.value = 0; s.connect(fl).connect(g).connect(this.m); s.start(); return { g: g.gain, f: fl.frequency }; }; this.wind = loop('bandpass', 400, .6); this.rum = loop('lowpass', 90, .8); this.las = (() => { const o = c.createOscillator(), o2 = c.createOscillator(), g = c.createGain(), f = c.createBiquadFilter(); o.type = 'sawtooth'; o2.type = 'sawtooth'; o.frequency.value = 108; o2.frequency.value = 163.5; f.type = 'lowpass'; f.frequency.value = 1300; g.gain.value = 0; o.connect(f); o2.connect(f); f.connect(g).connect(this.m); o.start(); o2.start(); return g.gain; })();
+  }
+  mute() { this.on = !this.on; if (this.c) this.m.gain.setTargetAtTime(this.on ? .7 : 0, this.c.currentTime, .05); return this.on; }
+  lim(k, s) { const t = this.c?.currentTime ?? 0; if (!this.c || t - (this.last[k] ?? -9) < s) return true; this.last[k] = t; return false; }
+  noise(v, f0, f1, dur, delay = 0, type = 'lowpass') { const c = this.c, t = c.currentTime + delay, s = c.createBufferSource(); s.buffer = this.nb; const f = c.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur); const g = c.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .008); g.gain.exponentialRampToValueAtTime(.0006, t + dur); s.connect(f).connect(g).connect(this.m); s.start(t, Math.random()); s.stop(t + dur + .05); }
+  tone(v, f0, f1, dur, type = 'sine', delay = 0) { const c = this.c, t = c.currentTime + delay, o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0006, t + dur); o.connect(g).connect(this.m); o.start(t); o.stop(t + dur + .02); }
+  boom(r, d) { if (this.lim('b', .05)) return; const v = Math.min(1.4, .5 + r / 40) / (1 + d / 260), dl = Math.min(1.6, d / 700); this.noise(v, 2600 / (1 + d / 300), 60, .9 + r / 26, dl); this.tone(v * .9, 95, 26, .8 + r / 50, 'sine', dl); }
+  crush(a, d) { if (this.lim('c', .09)) return; const v = (.25 + a * .8) / (1 + d / 200); this.noise(v, 900, 70, .9); this.noise(v * .3, 3200, 900, .35, .03, 'bandpass'); }
+  groan(d) { if (this.lim('g', .8)) return; const v = .22 / (1 + d / 200); this.tone(v, 74, 38, 1.7, 'sawtooth'); this.noise(v * 2, 300, 60, 2.4); }
+  shot() { if (this.lim('s', .04)) return; this.tone(.22, 900, 130, .22, 'triangle'); this.noise(.16, 3400, 500, .16); }
+  whoosh() { if (this.lim('w', .2)) return; this.noise(.6, 240, 1500, .7, 0, 'bandpass'); }
+  ui() { if (this.c) this.tone(.06, 720, 960, .08, 'sine'); }
+  step(sp, fly, las, rum) { if (!this.c) return; const t = this.c.currentTime; this.wind.g.setTargetAtTime(Math.min(.55, sp / 420) * (fly ? 1 : .4), t, .12); this.wind.f.setTargetAtTime(260 + sp * 2.4, t, .12); this.las.setTargetAtTime(las ? .11 : 0, t, .03); this.rum.g.setTargetAtTime(Math.min(1.1, rum * 1.4), t, .1); }
+}

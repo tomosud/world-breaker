@@ -1,0 +1,465 @@
+// 地図タイルの取得・解析・地面の描画・建物メッシュ生成をすべてここで行う
+import earcut from '../vendor/earcut.min.js';
+import { MeshBuf, hash, inPoly } from './meshbuf.js';
+
+let TILES = '';
+const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
+const EXT = 4096, N = 48;
+
+/* ---------- 取得とキャッシュ ---------- */
+class LRU {
+  constructor(n) { this.n = n; this.m = new Map(); }
+  get(k, make) {
+    let v = this.m.get(k);
+    if (v) { this.m.delete(k); this.m.set(k, v); return v; }
+    v = make(); this.m.set(k, v);
+    v.catch(() => this.m.delete(k));
+    if (this.m.size > this.n) this.m.delete(this.m.keys().next().value);
+    return v;
+  }
+}
+async function grab(url, kind) {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(url);
+      if (r.status === 404 || r.status === 204 || r.status === 403) return null;
+      if (!r.ok) throw new Error(r.status);
+      return await r[kind]();
+    } catch (e) { if (i >= 3) throw e; await new Promise(f => setTimeout(f, 500 * 2 ** i)); }
+  }
+}
+const vt = new LRU(28), dem = new LRU(48), demReady = new Map();
+const vector = (z, x, y) => vt.get(`${z}/${x}/${y}`, async () => {
+  const b = await grab(TILES.replace('{z}', z).replace('{x}', x).replace('{y}', y), 'arrayBuffer');
+  return b ? decode(new Uint8Array(b)) : {};
+});
+const dcv = new OffscreenCanvas(256, 256), dctx = dcv.getContext('2d', { willReadFrequently: true });
+const demTile = (z, x, y) => dem.get(`${z}/${x}/${y}`, async () => {
+  const f = new Float32Array(65536), n = 1 << z;
+  if (y >= 0 && y < n) {
+    const b = await grab(`${DEM}/${z}/${((x % n) + n) % n}/${y}.png`, 'blob').catch(() => null);
+    if (b) {
+      const im = await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+      dctx.clearRect(0, 0, 256, 256); dctx.drawImage(im, 0, 0); im.close();
+      const d = dctx.getImageData(0, 0, 256, 256).data;
+      for (let i = 0; i < 65536; i++) f[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768;
+      // 元データに混じる針のような異常値を、周囲の中央値で置き換える
+      const lim = 150 * 2 ** Math.max(0, 12 - z), g = f.slice(), at = (x, y) => g[Math.min(255, Math.max(0, y)) * 256 + Math.min(255, Math.max(0, x))];
+      for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+        const v = g[y * 256 + x]; if (Math.abs(v - (at(x - 3, y) + at(x + 3, y) + at(x, y - 3) + at(x, y + 3)) / 4) < lim * .6) continue;
+        const a = []; for (let j = -4; j <= 4; j += 2) for (let i = -4; i <= 4; i += 2) a.push(at(x + i, y + j)); a.sort((p, q) => p - q); if (Math.abs(v - a[12]) > lim) f[y * 256 + x] = a[12];
+      }
+    }
+  }
+  return f;
+});
+
+/* ---------- MVT デコーダ ---------- */
+const td = new TextDecoder();
+function decode(b) {
+  const want = { building: 1, water: 1, waterway: 1, landcover: 1, landuse: 1, transportation: 1, aeroway: 1, place: 1 };
+  const out = {}, dv = new DataView(b.buffer, b.byteOffset, b.byteLength); let p = 0;
+  const vi = () => { let r = 0, s = 1, x; do { x = b[p++]; r += (x & 127) * s; s *= 128; } while (x & 128); return r; };
+  const skip = w => { if (w === 0) vi(); else if (w === 2) { const l = vi(); p += l; } else if (w === 5) p += 4; else p += 8; };
+  while (p < b.length) {
+    const t = vi(); if (t !== 26) { skip(t & 7); continue; }
+    const end = vi() + p; let name = ''; const fs = [], keys = [], vals = [];
+    while (p < end) {
+      const k = vi();
+      if (k === 10) { const l = vi(); name = td.decode(b.subarray(p, p + l)); p += l; if (!want[name]) { p = end; break; } }
+      else if (k === 18) { const l = vi(); fs.push(p, p + l); p += l; }
+      else if (k === 26) { const l = vi(); keys.push(td.decode(b.subarray(p, p + l))); p += l; }
+      else if (k === 34) {
+        const e = vi() + p; let v = null;
+        while (p < e) {
+          const q = vi(), f = q >> 3;
+          if (f === 1) { const l = vi(); v = td.decode(b.subarray(p, p + l)); p += l; }
+          else if (f === 2) { v = dv.getFloat32(p, true); p += 4; }
+          else if (f === 3) { v = dv.getFloat64(p, true); p += 8; }
+          else if (f === 6) { const n = vi(); v = n % 2 ? -(n + 1) / 2 : n / 2; }
+          else v = vi();
+        }
+        vals.push(v);
+      } else skip(k & 7);
+    }
+    if (!want[name]) continue;
+    const L = out[name] = [];
+    for (let i = 0; i < fs.length; i += 2) {
+      p = fs[i]; const e = fs[i + 1], f = { type: 0, p: {}, g: [] };
+      while (p < e) {
+        const k = vi();
+        if (k === 18) { const q = vi() + p; while (p < q) { const a = keys[vi()], v = vals[vi()]; f.p[a] = v; } }
+        else if (k === 24) f.type = vi();
+        else if (k === 34) {
+          const q = vi() + p; let x = 0, y = 0, cur = null;
+          while (p < q) {
+            const c = vi(), cmd = c & 7, n = c >> 3;
+            if (cmd === 7) continue;
+            for (let j = 0; j < n; j++) {
+              const a = vi(), d = vi(); x += (a >>> 1) ^ -(a & 1); y += (d >>> 1) ^ -(d & 1);
+              if (cmd === 1) f.g.push(cur = []);
+              cur.push(x, y);
+            }
+          }
+        } else skip(k & 7);
+      }
+      L.push(f);
+    }
+    p = end; // 地物の解析で動かした位置を次のレイヤーの先頭へ戻す
+  }
+  return out;
+}
+const areaOf = r => { let s = 0; for (let i = 0, n = r.length, j = n - 2; i < n; j = i, i += 2) s += r[j] * r[i + 1] - r[i] * r[j + 1]; return s / 2; };
+
+/* ---------- 標高 ---------- */
+const ready = async (z, x0, y0, x1, y1) => { // ピクセル範囲
+  const jobs = [], T = {};
+  for (let ty = Math.floor(y0 / 256); ty <= Math.floor(y1 / 256); ty++) for (let tx = Math.floor(x0 / 256); tx <= Math.floor(x1 / 256); tx++)
+    jobs.push(demTile(z, tx, ty).then(f => { T[tx + ',' + ty] = f; }));
+  await Promise.all(jobs);
+  let lk = '', lt = null, lx = NaN, ly = NaN;
+  const px = (x, y) => { const tx = x >> 8, ty = y >> 8; if (tx !== lx || ty !== ly) { lx = tx; ly = ty; lt = T[tx + ',' + ty]; } return lt ? lt[(y & 255) * 256 + (x & 255)] : 0; };
+  const bil = (x, y) => {
+    const i = Math.floor(x), j = Math.floor(y), a = x - i, b = y - j;
+    return (px(i, j) * (1 - a) + px(i + 1, j) * a) * (1 - b) + (px(i, j + 1) * (1 - a) + px(i + 1, j + 1) * a) * b;
+  };
+  return (x, y) => {
+    const c = bil(x, y); let h = c;
+    if (z === 12) { // 市街地では DEM に建物が写り込むので均す
+      let lo = c, hi = c, s = c;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (i || j) { const v = bil(x + i * 3.5, y + j * 3.5); s += v; if (v < lo) lo = v; if (v > hi) hi = v; }
+      let w = (hi - lo - 70) / 80; w = w < 0 ? 0 : w > 1 ? 1 : w; w = w * w * (3 - 2 * w);
+      h = c * w + (s / 9 * 0.55 + lo * 0.45) * (1 - w);
+    }
+    return h > -30 && h < 1 ? 1 : h;
+  };
+};
+
+/* ---------- 地面の描画 ---------- */
+const boxes = [[14, 32, -17, 36], [12, 33, 34, 60], [25, 44, 50, 74], [36, 46, 75, 108], [-31, -19, 114, 144], [31, 41, -119, -104], [-28, -14, -76, -68], [-29, -17, 12, 24], [23, 30, 68, 76]];
+function arid(lat, lon) {
+  let m = 0;
+  for (const [a, b, c, d] of boxes) { const e = Math.min(lat - a, b - lat, lon - c, d - lon); m = Math.max(m, Math.min(1, Math.max(0, e / 2.5 + 0.3))); }
+  return m;
+}
+const mixc = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+const WATER = 'rgb(0,0,255)';
+const ROAD = { motorway: 20, trunk: 17, primary: 15, secondary: 12, tertiary: 9.5, minor: 7, service: 4, busway: 7, raceway: 12, track: 3, path: 2.4, rail: 4.5, transit: 4.5, pier: 5 };
+const ORDER = ['pier', 'path', 'track', 'service', 'minor', 'busway', 'tertiary', 'secondary', 'primary', 'trunk', 'motorway', 'raceway', 'rail', 'transit'];
+const lonlat = (z, x, y) => { const n = 2 ** z; return [Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI, x / n * 360 - 180]; };
+
+function source(z, x, y) { const d = Math.max(0, z - 14); return [z - d, x >> d, y >> d, d]; }
+function pathOf(c, f, close) {
+  c.beginPath();
+  for (const r of f.g) { c.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) c.lineTo(r[i], r[i + 1]); if (close) c.closePath(); }
+}
+function view(c, res, z, x, y, zs, xs, ys, d) {
+  const s = res * 2 ** d / EXT; c.setTransform(s, 0, 0, s, -(x - xs * 2 ** d) * res, -(y - ys * 2 ** d) * res);
+}
+function landColors(lat, lon) {
+  const a = arid(lat, lon), t = Math.abs(lat) < 20 ? 1 : 0, cold = Math.max(0, Math.min(1, (Math.abs(lat) - 58) / 10));
+  const m = (g, s) => css(mixc(mixc(g, s, a), [205, 212, 216], cold * 0.55));
+  return {
+    base: m(t ? [122, 136, 84] : [138, 142, 98], [206, 176, 128]), city: m([158, 154, 146], [190, 172, 142]),
+    grass: m([112, 142, 70], [158, 150, 92]), wood: m(t ? [48, 86, 44] : [62, 92, 50], [112, 116, 70]), farm: m([156, 156, 92], [168, 158, 98]),
+    sand: css([222, 200, 150]), rock: css([142, 132, 120]), ice: css([236, 242, 248]), wet: m([98, 124, 84], [140, 140, 96])
+  };
+}
+function paintLand(c, V, C, base) {
+  for (const f of V.landuse || []) {
+    if (f.type !== 3) continue; const k = f.p.class;
+    c.fillStyle = /residential|suburb|neighbourhood|quarter|commercial|retail/.test(k) ? C.city : /industrial|railway|garages/.test(k) ? '#918d86' :
+      /pitch|playground|track|stadium/.test(k) ? '#7fae62' : /cemetery|park|zoo|theme_park/.test(k) ? C.grass : /quarry/.test(k) ? C.rock : /school|university|college|hospital|bus_station/.test(k) ? '#a9a390' : 'rgba(0,0,0,0)';
+    pathOf(c, f, 1); c.fill();
+  }
+  for (const f of V.landcover || []) {
+    if (f.type !== 3) continue; const k = f.p.class;
+    c.fillStyle = k === 'wood' ? C.wood : k === 'grass' ? C.grass : k === 'farmland' ? C.farm : k === 'sand' ? C.sand : k === 'rock' ? C.rock : k === 'ice' ? C.ice : k === 'wetland' ? C.wet : C.base;
+    pathOf(c, f, 1); c.fill();
+  }
+}
+function lines(c, fs, w, col, dash) {
+  c.strokeStyle = col; c.lineWidth = w; c.setLineDash(dash || []);
+  c.beginPath(); for (const f of fs) for (const r of f.g) { c.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) c.lineTo(r[i], r[i + 1]); }
+  c.stroke(); c.setLineDash([]);
+}
+const roadsBy = V => {
+  if (V._r) return V._r; const m = {};
+  for (const f of V.transportation || []) { if (f.type !== 2 || f.p.brunnel === 'tunnel') continue; const k = String(f.p.class).replace('_construction', ''); if (ROAD[k]) (m[k] ||= []).push(f); }
+  return V._r = m;
+};
+function paint(c, res, z, x, y, V, k) {
+  const [zs, xs, ys, d] = source(z, x, y), [lat, lon] = lonlat(z, x + .5, y + .5), C = landColors(lat, lon);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  const dense = (V.building || []).length > 150 || z < 12 && false;
+  c.fillStyle = dense ? C.city : C.base; c.fillRect(0, 0, res, res);
+  c.save(); view(c, res, z, x, y, zs, xs, ys, d);
+  const m = EXT / (k / 2 ** zs), px = EXT / (res * 2 ** d); // 1m, 1px をタイル座標で
+  paintLand(c, V, C); c.lineCap = 'round'; c.lineJoin = 'round';
+  c.fillStyle = WATER; for (const f of V.water || []) if (f.type === 3 && f.p.brunnel !== 'tunnel') { pathOf(c, f, 1); c.fill(); }
+  lines(c, (V.waterway || []).filter(f => f.type === 2 && f.p.class === 'river' && f.p.brunnel !== 'tunnel'), Math.max(8 * m, px * .8), WATER);
+  lines(c, (V.waterway || []).filter(f => f.type === 2 && f.p.class !== 'river' && f.p.brunnel !== 'tunnel'), Math.max(2.5 * m, px * .4), WATER);
+  for (const f of V.aeroway || []) {
+    if (f.type === 3) { c.fillStyle = '#8b8b8b'; pathOf(c, f, 1); c.fill(); }
+    else if (f.type === 2) { const w = f.p.class === 'runway' ? 45 : 16; lines(c, [f], w * m, '#5d5e61'); if (w === 45) lines(c, [f], 1 * m, '#eee', [30 * m, 20 * m]); }
+  }
+  const R = roadsBy(V), min = z < 12 ? .5 : .9;
+  if (z >= 14) for (const q of ORDER) if (R[q] && ROAD[q] >= 7 && q !== 'motorway') lines(c, R[q], (ROAD[q] + 5) * m, '#aaa69d');
+  for (const q of ORDER) if (R[q]) {
+    const col = q === 'path' ? '#b9b0a0' : q === 'track' ? '#a5936f' : q === 'pier' ? '#9b8d78' : q === 'rail' || q === 'transit' ? '#6f655c' : '#56575b';
+    lines(c, R[q], Math.max(ROAD[q] * m, z < 14 ? px * min : 0), col);
+  }
+  if (z >= 15) {
+    for (const q of ['tertiary', 'secondary', 'primary', 'trunk', 'motorway']) if (R[q]) {
+      c.lineCap = 'butt'; lines(c, R[q], .35 * m, '#e9e6da', q === 'tertiary' ? [5 * m, 5 * m] : null);
+      if (ROAD[q] > 11) { lines(c, R[q], ROAD[q] * .5 * m, 'rgba(235,235,230,.0)'); }
+    }
+    for (const q of ['rail', 'transit']) if (R[q]) { lines(c, R[q], 2.6 * m, '#4a433d', [.5 * m, .7 * m]); lines(c, R[q], .3 * m, '#a9a7a4'); }
+    c.strokeStyle = 'rgba(20,20,30,.16)'; c.fillStyle = 'rgba(20,20,30,.25)';
+    for (const w of [7, 3]) { c.lineWidth = w * m; for (const f of V.building || []) if (f.type === 3 && !f.p.render_min_height) { pathOf(c, f, 1); c.stroke(); } }
+  }
+  c.restore();
+}
+function glow(c, res, z, x, y, V, k) {
+  const [zs, xs, ys, d] = source(z, x, y);
+  c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#000'; c.fillRect(0, 0, res, res);
+  c.save(); view(c, res, z, x, y, zs, xs, ys, d); c.lineCap = 'round';
+  const m = EXT / (k / 2 ** zs), px = EXT / (res * 2 ** d), R = roadsBy(V);
+  c.fillStyle = z < 13 ? '#161616' : '#121212'; for (const f of V.landuse || []) if (f.type === 3 && /residential|commercial|retail|suburb|neighbourhood|quarter|industrial/.test(f.p.class)) { pathOf(c, f, 1); c.fill(); }
+  for (const [w, a] of [[3.2, .16], [2, .25], [1.1, .5]]) for (const q of ORDER) if (R[q] && ROAD[q] >= 4 && q !== 'rail' && q !== 'transit') lines(c, R[q], Math.max(ROAD[q] * w * m, px), `rgba(255,255,255,${a * (ROAD[q] > 8 ? 1 : .55)})`);
+  c.restore();
+}
+
+const cvs = {}, ctxOf = (n, r) => { const e = cvs[n + r] ||= (() => { const c = new OffscreenCanvas(r, r); return [c, c.getContext('2d', { willReadFrequently: n === 'mask' })]; })(); return e; };
+async function ground({ z, x, y, k, res }) {
+  const [zs, xs, ys] = source(z, x, y), dz = Math.min(12, Math.max(0, z - 2)), sc = 256 * 2 ** (dz - z);
+  const X0 = x * sc - .5, Y0 = y * sc - .5;
+  const [V, H] = await Promise.all([vector(zs, xs, ys), ready(dz, X0 - 8, Y0 - 8, X0 + sc + 8, Y0 + sc + 8)]);
+  const [c, g] = ctxOf('main', res); paint(g, res, z, x, y, V, k); const bmp = c.transferToImageBitmap();
+  const [c2, g2] = ctxOf('glow', 256); glow(g2, 256, z, x, y, V, k); const gl = c2.transferToImageBitmap();
+  // 海の高さを 0 に揃える
+  let sea = null; const oc = (V.water || []).filter(f => f.p.class === 'ocean');
+  const M = N + 1;
+  if (oc.length) {
+    const [, q] = ctxOf('mask', M); const [zz, xx, yy, d] = source(z, x, y);
+    q.setTransform(1, 0, 0, 1, 0, 0); q.fillStyle = '#000'; q.fillRect(0, 0, M, M); view(q, M, z, x, y, zz, xx, yy, d); q.fillStyle = '#fff';
+    for (const f of oc) { pathOf(q, f, 1); q.fill(); } sea = q.getImageData(0, 0, M, M).data;
+  }
+  const size = k / 2 ** z, st = size / N, hs = new Float32Array(M * M), nv = M * M + 4 * M;
+  const pos = new Float32Array(nv * 3), nor = new Int8Array(nv * 4), uv = new Float32Array(nv * 2);
+  for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) {
+    let h = H(X0 + i / N * sc, Y0 + j / N * sc);
+    if (sea) { if (h < 1) h = 1; h *= 1 - sea[(j * M + i) * 4] / 255; }
+    hs[j * M + i] = h;
+  }
+  const e = Math.max(sc / N, .5), em = e / sc * size * 2;
+  for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) {
+    const n = j * M + i, a = X0 + i / N * sc, b = Y0 + j / N * sc; let nx = 0, nz = 0;
+    if (!sea || sea[n * 4] < 128) { nx = (H(a - e, b) - H(a + e, b)) / em; nz = (H(a, b - e) - H(a, b + e)) / em; }
+    const l = 127 / Math.hypot(nx, 1, nz);
+    pos[n * 3] = i * st; pos[n * 3 + 1] = hs[n]; pos[n * 3 + 2] = j * st; nor[n * 4] = nx * l; nor[n * 4 + 1] = l; nor[n * 4 + 2] = nz * l; uv[n * 2] = i / N; uv[n * 2 + 1] = j / N;
+  }
+  let q = M * M; const drop = size * .04 + 4;
+  for (let s = 0; s < 4; s++) for (let i = 0; i < M; i++) {
+    const n = s === 0 ? i : s === 1 ? i * M + N : s === 2 ? N * M + N - i : (N - i) * M;
+    for (let a = 0; a < 3; a++) pos[q * 3 + a] = pos[n * 3 + a]; pos[q * 3 + 1] -= drop;
+    for (let a = 0; a < 4; a++) nor[q * 4 + a] = nor[n * 4 + a]; uv[q * 2] = uv[n * 2]; uv[q * 2 + 1] = uv[n * 2 + 1]; q++;
+  }
+  return [{ bmp, gl, hs, pos, nor, uv, places: z >= 10 ? places(V, zs, xs, ys) : [] }, [bmp, gl, hs.buffer, pos.buffer, nor.buffer, uv.buffer]];
+}
+function places(V, z, x, y) {
+  const n = 2 ** z, o = [];
+  for (const f of V.place || []) if (f.type === 1 && f.g[0]) {
+    const nm = f.p['name:ja'] || f.p.name; if (nm) o.push({ n: nm, l: f.p['name:latin'] || f.p.name, c: f.p.class, r: f.p.rank || 99, x: (x + f.g[0][0] / EXT) / n, y: (y + f.g[0][1] / EXT) / n });
+  }
+  return o;
+}
+
+/* ---------- 建物 ---------- */
+const colCtx = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+const colMemo = {};
+function parseColor(s) {
+  if (s in colMemo) return colMemo[s];
+  colCtx.fillStyle = '#010203'; colCtx.fillStyle = String(s).replace(/_/g, ''); if (colCtx.fillStyle === '#010203') return colMemo[s] = null;
+  colCtx.fillRect(0, 0, 1, 1); const d = colCtx.getImageData(0, 0, 1, 1).data;
+  // 原色は街並みから浮くので少し落ち着かせる
+  const g = (d[0] + d[1] + d[2]) / 3; return colMemo[s] = [0, 1, 2].map(i => Math.min(232, Math.max(46, d[i] * .58 + g * .42)));
+}
+const hex = s => s.split(' ').map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
+const PAL = {
+  jp: { w: hex('#e6e1d6 #d8d2c4 #cbc7be #bfb6a6 #eeeae2 #b9aea0 #a8a39b #d9c9b0 #c4b7a4'), r: hex('#5b6470 #6d5f58 #4d5359 #7a6a60 #8a8378 #5f6b72') },
+  eu: { w: hex('#e8dcc4 #dfcfb2 #efe6d4 #d6c4a4 #e3d2b8 #cfae8c #d9b89a #f0e8da'), r: hex('#a65f45 #b46c4c #96543d #6e7681 #7d8590 #a3664b') },
+  us: { w: hex('#a86f57 #8e5a49 #c0a489 #cfc5b4 #b88d6c #9a8b7c #d7cdbd #7d5a4c #b5aa9b'), r: hex('#5d5a57 #6f6a64 #4e4c4b #7c7670') },
+  de: { w: hex('#e4cfa8 #d8bd92 #cfae83 #ead9ba #c9a67c #dcc8a6'), r: hex('#c9b38d #bda27a #a98d68') },
+  tr: { w: hex('#ece3d2 #dccfc0 #c9d2cf #e8cfae #d6b8a0 #cbbfae #e9e4da'), r: hex('#a35c42 #8e8a84 #b57455 #77787a') }
+};
+const TOWER = hex('#9fb1bf #7f95a8 #b9c4cc #8c9298 #c9ccce #6e8496 #a9a7a2 #5e7182 #cfd6da #94a5a2');
+function region(lat, lon) {
+  if (arid(lat, lon) > .5) return PAL.de; if (Math.abs(lat) < 23) return PAL.tr;
+  if (lon > -30 && lon < 45 && lat > 34) return PAL.eu; if (lon < -50) return PAL.us; return PAL.jp;
+}
+const LANDMARKS = [
+  { lat: 35.65858, lon: 139.74543, rot: .1, clear: 60, step: 7, band: 42, col: [[214, 84, 44], [214, 84, 44], [232, 228, 220]], dcol: [226, 224, 218], prof: [[0, 44, 10], [40, 30, 8], [80, 20, 6.5], [110, 14.5, 5.5], [125, 12.5, 0], [180, 7.5, 0], [250, 4, 0], [270, 1.6, 0], [333, .7, 0]], deck: [[143, 154, 14], [247, 254, 7]] },
+  { lat: 48.85826, lon: 2.29450, rot: .785, clear: 75, step: 7, band: 1e4, col: [[128, 104, 78]], dcol: [118, 96, 74], prof: [[0, 62, 13], [28, 48, 11.5], [57, 35, 9.5], [90, 23, 7.5], [115, 17.5, 6.5], [130, 14, 0], [180, 8.5, 0], [276, 4.2, 0], [300, 2, 0], [330, .8, 0]], deck: [[57, 62, 36], [115, 120, 19.5], [274, 280, 7.5]] },
+  { lat: 35.71006, lon: 139.81070, rot: .3, clear: 50, step: 14, band: 1e4, col: [[205, 216, 224]], dcol: [186, 200, 212], prof: [[0, 34, 0], [100, 22, 0], [300, 14, 0], [350, 12, 0], [480, 7, 0], [500, 3.4, 0], [634, 1.8, 0]], deck: [[340, 357, 19], [440, 453, 14]] }
+];
+function buildings(V, zs, k, tx, ty) { // タイル単位で 1 度だけ整形
+  if (V._b) return V._b;
+  const m = k / 2 ** zs / EXT, B = []; let n = 0;
+  for (const f of V.building || []) {
+    if (f.type !== 3) continue; const hide = f.p.hide_3d; let cur = null;
+    for (const r of f.g) {
+      const a = areaOf(r);
+      if (a > 0) {
+        n++; cur = null; if (hide || a * m * m < 6 || r.length < 6) continue;
+        let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < r.length; i += 2) { x0 = Math.min(x0, r[i]); x1 = Math.max(x1, r[i]); y0 = Math.min(y0, r[i + 1]); y1 = Math.max(y1, r[i + 1]); }
+        const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, ar = a * m * m; if (cx < 0 || cy < 0 || cx >= EXT || cy >= EXT) continue;
+        let h = f.p.render_height ?? 5, mh = f.p.render_min_height || 0; const q = hash(n, cx, cy);
+        if (h === 5 && !mh) h = ar < 40 ? 3 + q * 2 : ar < 180 ? 5.5 + q * 4 : ar < 2500 ? 7 + q * q * 17 : 7 + q * 6; // 高さ不明の建物
+        if (h < 2.5) h = 2.5; if (mh >= h) mh = Math.max(0, h - 1.5);
+        B.push(cur = { n, rings: [r], h, mh, ar, col: f.p.colour, cell: Math.min(3, cx >> 10) + 4 * Math.min(3, cy >> 10), big: h >= 25 || ar > 2500, q });
+      } else if (cur && -a * m * m > 4) { cur.rings.push(r); cur.ar += a * m * m; }
+    }
+  }
+  // 橋・高架は細切れの板として建物扱いにする（壊せる・乗れる）
+  for (const f of V.transportation || []) {
+    if (f.type !== 2 || f.p.brunnel !== 'bridge') continue; const w = ROAD[f.p.class]; if (!w || w < 4.4 || f.p.class === 'pier') continue;
+    const lay = Math.max(1, Math.min(4, f.p.layer || 1)), hw = (w / 2 + .6) / m;
+    for (const r of f.g) {
+      let tot = 0; for (let i = 2; i < r.length; i += 2) tot += Math.hypot(r[i] - r[i - 2], r[i + 1] - r[i - 1]);
+      let s = 0; const E = [r[0], r[1], r[r.length - 2], r[r.length - 1]];
+      for (let i = 2; i < r.length; i += 2) {
+        const ax = r[i - 2], ay = r[i - 1], dx = r[i] - ax, dy = r[i + 1] - ay, l = Math.hypot(dx, dy); if (l < .5) continue;
+        const c = Math.max(1, Math.round(l * m / 24)), ux = dx / l, uy = dy / l, ov = .4 / m;
+        for (let j = 0; j < c; j++) {
+          const a = l * j / c - ov, b = l * (j + 1) / c + ov, p0x = ax + ux * a, p0y = ay + uy * a, p1x = ax + ux * b, p1y = ay + uy * b, cx = (p0x + p1x) / 2, cy = (p0y + p1y) / 2; n++;
+          if (cx < 0 || cy < 0 || cx >= EXT || cy >= EXT) continue;
+          const cell = Math.min(3, cx >> 10) + 4 * Math.min(3, cy >> 10), t = (s + (a + b) / 2) / tot;
+          const quad = (h0, h1, L, W) => { const X0 = cx - ux * L, Y0 = cy - uy * L, X1 = cx + ux * L, Y1 = cy + uy * L; return { rings: [[X0 + uy * W, Y0 - ux * W, X1 + uy * W, Y1 - ux * W, X1 - uy * W, Y1 + ux * W, X0 - uy * W, Y0 + ux * W]], h: h1, mh: h0 }; };
+          const top = lay * 6 + 1; B.push({ n: n * 2 + 1e6, ...quad(top - 1.6, top, (b - a) / 2, hw), ar: (b - a) * hw * 2 * m * m, cell, big: w > 11, q: .5, br: E, t });
+          if (w > 6 && j % 2 === 0) B.push({ n: n * 2 + 1e6 + 1, ...quad(0, top - 1.5, 1.1 / m, Math.min(hw * .6, 3 / m)), ar: 14, cell, big: false, q: .5, br: E, t, pil: 1 });
+        }
+        s += l;
+      }
+    }
+  }
+  for (const T of LANDMARKS) { // 鉄塔は箱を積むと別物になるので専用形状に差し替える
+    const [mx, my] = [T.lon / 360 + .5, .5 - Math.log(Math.tan(Math.PI / 4 + T.lat * Math.PI / 360)) / (2 * Math.PI)].map(v => v * 16384); if (Math.floor(mx) !== tx || Math.floor(my) !== ty) continue;
+    const X = (mx - tx) * EXT, Y = (my - ty) * EXT, cell = Math.min(3, X >> 10) + 4 * Math.min(3, Y >> 10), cs = Math.cos(T.rot), sn = Math.sin(T.rot);
+    for (let i = B.length - 1; i >= 0; i--) { const b = B[i]; if (b.br) continue; let x = 0, y = 0; const r = b.rings[0]; for (let j = 0; j < r.length; j += 2) { x += r[j]; y += r[j + 1]; } if (Math.hypot(x / r.length * 2 - X, y / r.length * 2 - Y) * m < T.clear && (b.mh > 0 || b.h > 40)) B.splice(i, 1); }
+    const sq = (ox, oy, hw, h0, h1, col) => { const P = [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([a, b]) => { const u = (ox + a * hw) / m, v = (oy + b * hw) / m; return [X + u * cs - v * sn, Y + u * sn + v * cs]; }); B.push({ n: 3e6 + B.length, rings: [P], h: h1, mh: h0, ar: hw * hw * 4, cell, big: true, q: .4, lm: 1, rgb: col }); };
+    for (let i = 1; i < T.prof.length; i++) {
+      const [h0, w0, l0] = T.prof[i - 1], [h1, w1, l1] = T.prof[i], st = Math.max(1, Math.round((h1 - h0) / T.step));
+      for (let s = 0; s < st; s++) { const t = (s + .5) / st, a = h0 + (h1 - h0) * s / st, b = h0 + (h1 - h0) * (s + 1) / st, w = w0 + (w1 - w0) * t, l = l0 + (l1 - l0) * t, c = T.col[Math.floor(a / T.band) % T.col.length]; if (l > 0) for (const [p, q] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) sq(p * (w - l), q * (w - l), l, a, b, c); else sq(0, 0, w, a, b, c); }
+    }
+    for (const [h0, h1, w] of T.deck) sq(0, 0, w, h0, h1, T.dcol), B.at(-1).lm = 2;
+  }
+  return V._b = B;
+}
+const mb = new MeshBuf(60000, 120000);
+async function cell({ x, y, k, level }) { // z16 セル
+  const xs = x >> 2, ys = y >> 2, dz = 12, sc = 256 / 16, X0 = x * sc - .5, Y0 = y * sc - .5;
+  const V = await vector(14, xs, ys); const hasOcean = (V.water || []).some(f => f.p.class === 'ocean');
+  const all = buildings(V, 14, k, xs, ys), id = (x & 3) + 4 * (y & 3), L = all.filter(b => b.cell === id && (level || b.big)); L.sort((a, b) => b.big - a.big);
+  const m = k / 2 ** 14 / EXT, ox = (x & 3) * 1024, oy = (y & 3) * 1024, px = 16 * 1 / 1024;
+  const H0 = await ready(dz, X0 - 40, Y0 - 40, X0 + sc + 40, Y0 + sc + 40), H = (tx, ty) => { const h = H0(X0 + (tx - ox) * px, Y0 + (ty - oy) * px); return hasOcean && h < 1 ? 1 : h; };
+  const [lat, lon] = lonlat(16, x, y), P = region(lat, lon);
+  mb.reset(); const meta = new Float32Array(L.length * 16), ri = [], pts = [];
+  for (let bi = 0; bi < L.length; bi++) {
+    const b = L[bi], out = b.rings[0]; let cx = 0, cz = 0, lo = 1e9; const nn = out.length / 2;
+    for (let i = 0; i < out.length; i += 2) { cx += out[i]; cz += out[i + 1]; } cx /= nn; cz /= nn;
+    let gy;
+    if (b.br) { const a = H(b.br[0], b.br[1]), c = H(b.br[2], b.br[3]); const g = H(cx, cz); gy = Math.max(g, a + (c - a) * b.t); if (b.pil) lo = g; else lo = gy; }
+    else { gy = H(cx, cz); const st = Math.max(2, Math.ceil(nn / 6) * 2); for (let i = 0; i < out.length; i += st) lo = Math.min(lo, H(out[i], out[i + 1])); }
+    const y0 = b.mh ? gy + b.mh : Math.min(lo, gy) - 1.5, y1 = gy + b.h, seed = Math.floor(b.q * 255), h2 = hash(b.n, 7), h3 = hash(b.n, 13), ht = b.h - b.mh * 0;
+    let style, C, RC;
+    if (b.br) { style = 4; C = [168, 166, 160]; RC = [92, 93, 96]; }
+    else if (b.lm) { style = b.lm === 1 ? 5 : 2; C = b.rgb; RC = b.rgb.map(v => v * .8); }
+    else {
+      style = b.h > 55 ? (h2 < .55 ? 2 : 1) : b.h > 22 ? (h2 < .3 ? 1 : h2 < .4 ? 2 : 0) : b.ar > 1800 ? 3 : h2 < .12 && b.h > 10 ? 1 : 0;
+      C = style === 2 || (style === 1 && h3 < .5) ? TOWER[Math.floor(h3 * TOWER.length)] : P.w[Math.floor(h3 * P.w.length)];
+      const pc = b.col != null && parseColor(b.col); if (pc) C = pc; else { const j = .92 + h2 * .16; C = C.map(v => Math.min(245, v * j)); }
+      RC = b.h < 14 && b.ar < 500 ? P.r[Math.floor(h2 * P.r.length)] : mixc([150, 148, 144], [118, 120, 122], h2);
+    }
+    const i0 = mb.ni, rs = ri.length / 2; mb.style = style; mb.seed = seed; mb.kind = 0; mb.color(...C); let rad = 0;
+    const R = b.rings.map(r => {
+      const a = new Float32Array(r.length); for (let i = 0; i < r.length; i += 2) { a[i] = (r[i] - ox) * m; a[i + 1] = (r[i + 1] - oy) * m; }
+      ri.push(pts.length / 2, a.length / 2); for (const v of a) pts.push(v); return a;
+    });
+    const wx = (cx - ox) * m, wz = (cz - oy) * m;
+    for (const r of R) {
+      let u = 0; const n = r.length;
+      for (let i = 0; i < n; i += 2) { const j = (i + 2) % n, l = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]); mb.wall(r[i], r[i + 1], r[j], r[j + 1], y0, y0, y1, y1, u, u + l, gy); u += l; rad = Math.max(rad, Math.hypot(r[i] - wx, r[i + 1] - wz)); }
+    }
+    // 屋根
+    const r = R[0]; mb.kind = 1; mb.color(...RC); let gable = false;
+    if (!b.br && !b.mh && r.length === 8 && b.ar < 420 && b.h < 13 && b.ar > 25 && P !== PAL.de && R.length === 1) {
+      const e = [0, 1, 2, 3].map(i => Math.hypot(r[(i * 2 + 2) % 8] - r[i * 2], r[(i * 2 + 3) % 8] - r[i * 2 + 1])), o = e[0] + e[2] > e[1] + e[3] ? 0 : 1, s = (e[1 - o] + e[3 - o]) / 2;
+      if (Math.abs(e[0] - e[2]) < e[0] * .3 && s > 3) {
+        gable = true; const p = i => [r[((i + o) & 3) * 2], r[((i + o) & 3) * 2 + 1]], A = p(0), B_ = p(1), C_ = p(2), D = p(3), rh = s * (.22 + h3 * .16), yr = y1 + rh;
+        const M1 = [(A[0] + D[0]) / 2, (A[1] + D[1]) / 2], M2 = [(B_[0] + C_[0]) / 2, (B_[1] + C_[1]) / 2];
+        const slope = (a, bb, c, d) => { const dx = bb[0] - a[0], dz = bb[1] - a[1], l = Math.hypot(dx, dz) || 1, q = Math.hypot(rh, s / 2), nx = dz / l * rh / q, nz = -dx / l * rh / q, ny = s / 2 / q; const i = mb.v(a[0], y1, a[1], nx, ny, nz, 0, 0), j = mb.v(d[0], yr, d[1], nx, ny, nz, 0, q), kk = mb.v(c[0], yr, c[1], nx, ny, nz, l, q), n = mb.v(bb[0], y1, bb[1], nx, ny, nz, l, 0); mb.tri(i, kk, n); mb.tri(i, j, kk); };
+        mb.seed = 254; slope(A, B_, M2, M1); slope(C_, D, M1, M2); mb.seed = seed;
+        mb.kind = 1; mb.color(...C);
+        for (const [a, c, t] of [[B_, C_, M2], [D, A, M1]]) { const dx = c[0] - a[0], dz = c[1] - a[1], l = Math.hypot(dx, dz) || 1, nx = dz / l, nz = -dx / l; mb.tri(mb.v(a[0], y1, a[1], nx, 0, nz, 0, 0), mb.v(t[0], yr, t[1], nx, 0, nz, l / 2, rh), mb.v(c[0], y1, c[1], nx, 0, nz, l, 0)); }
+      }
+    }
+    if (!gable) {
+      const flat = [], holes = []; for (const q of R) { if (flat.length) holes.push(flat.length / 2); for (const v of q) flat.push(v); }
+      const T = earcut(flat, holes.length ? holes : undefined), base = mb.nv; for (let i = 0; i < flat.length; i += 2) mb.v(flat[i], y1, flat[i + 1], 0, 1, 0, flat[i], flat[i + 1]);
+      for (let i = 0; i < T.length; i += 3) { const a = T[i], c = T[i + 1], d = T[i + 2], s = (flat[c * 2 + 1] - flat[a * 2 + 1]) * (flat[d * 2] - flat[a * 2]) - (flat[c * 2] - flat[a * 2]) * (flat[d * 2 + 1] - flat[a * 2 + 1]); s > 0 ? mb.tri(base + a, base + c, base + d) : mb.tri(base + a, base + d, base + c); }
+      if (b.mh && T.length < 300) { const b2 = mb.nv; for (let i = 0; i < flat.length; i += 2) mb.v(flat[i], y0, flat[i + 1], 0, -1, 0, flat[i], flat[i + 1]); for (let i = 0; i < T.length; i += 3) { const j = mb.idx, q = mb.ni; mb.tri(b2 + T[i], b2 + T[i + 1], b2 + T[i + 2]); const a = T[i], c = T[i + 1], d = T[i + 2], s = (flat[c * 2 + 1] - flat[a * 2 + 1]) * (flat[d * 2] - flat[a * 2]) - (flat[c * 2] - flat[a * 2]) * (flat[d * 2 + 1] - flat[a * 2 + 1]); if (s > 0) { mb.idx[q + 1] = b2 + d; mb.idx[q + 2] = b2 + c; } } }
+      // 屋上の室外機・塔屋
+      if (!b.br && !b.lm && b.h > 9 && b.ar > 90 && level) {
+        const e = Math.atan2(r[3] - r[1], r[2] - r[0]), c = Math.cos(e), s = Math.sin(e), cnt = Math.min(5, 1 + Math.floor(b.ar / 260)); mb.style = 4;
+        for (let t = 0, d = 0; t < 14 && d < cnt; t++) {
+          const a = hash(b.n, t, 1), f = hash(b.n, t, 2), g = hash(b.n, t, 3), x = wx + (a - .5) * rad * 1.3, z = wz + (f - .5) * rad * 1.3, hs = 1 + g * Math.min(3, rad * .16);
+          if (![[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([i, j]) => inPoly(R, x + i * hs * 1.5, z + j * hs * 1.5))) continue; d++;
+          mb.kind = 1; mb.color(...(g < .5 ? [176, 178, 178] : C)); mb.box(x, z, hs * (1 + f * .5), hs, y1, y1 + 1.4 + g * 2.6, c, s);
+        }
+      }
+    }
+    meta.set([b.n, gy, y0, y1, wx, wz, rad, i0, mb.ni - i0, rs, R.length, (C[0] << 16) | (C[1] << 8) | C[2], style, seed, b.ar, b.mh], bi * 16);
+  }
+  const geo = mb.out(), trees = level ? plant(V, x, y, k, m, H, ox, oy, lat) : new Float32Array(0), RI = Int32Array.from(ri), PT = Float32Array.from(pts);
+  return [{ geo, meta, ri: RI, pts: PT, trees }, [geo.pos.buffer, geo.nor.buffer, geo.col.buffer, geo.uv.buffer, geo.info.buffer, geo.idx.buffer, meta.buffer, RI.buffer, PT.buffer, trees.buffer]];
+}
+function plant(V, x, y, k, m, H, ox, oy, lat) {
+  const S = 112, [, c] = ctxOf('mask', S), w = 1 / m;
+  c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#000'; c.fillRect(0, 0, S, S); view(c, S, 16, x, y, 14, x >> 2, y >> 2, 2); c.lineCap = 'round';
+  for (const f of V.landcover || []) if (f.type === 3 && /wood|grass/.test(f.p.class)) { c.fillStyle = f.p.class === 'wood' ? '#a00' : '#180000'; pathOf(c, f, 1); c.fill(); }
+  const R = roadsBy(V);
+  for (const q of ['tertiary', 'secondary', 'primary', 'trunk']) if (R[q]) lines(c, R[q], (ROAD[q] + 9) * w, '#500000');
+  for (const q of ORDER) if (R[q]) lines(c, R[q], (ROAD[q] + 1.5) * w, '#000');
+  c.fillStyle = '#000'; c.strokeStyle = '#000'; c.lineWidth = 4 * w; for (const f of V.building || []) if (f.type === 3) { pathOf(c, f, 1); c.fill(); c.stroke(); }
+  for (const f of V.water || []) if (f.type === 3) { pathOf(c, f, 1); c.fill(); }
+  const d = c.getImageData(0, 0, S, S).data, st = 1024 / S, o = [];
+  const cand = []; for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const v = d[(j * S + i) * 4]; if (v > 8 && hash(i + x * S, j + y * S) < v / 400) cand.push(i, j); }
+  const keep = Math.min(1, 480 / (cand.length / 2));
+  for (let q = 0; q < cand.length; q += 2) {
+    const i = cand[q], j = cand[q + 1]; if (hash(i, j, 5) > keep) continue; const tx = ox + (i + hash(i, j, 6)) * st, ty = oy + (j + hash(i, j, 7)) * st, h = H(tx, ty);
+    const con = Math.abs(lat) > 52 || h > 1100 ? .75 : .12; o.push((tx - ox) * m, h, (ty - oy) * m, (.7 + hash(i, j, 8) * .7) * (hash(i, j, 9) < con ? -1 : 1));
+  }
+  return Float32Array.from(o);
+}
+
+/* ---------- 世界地図用タイル ---------- */
+async function map({ z, x, y, res }) {
+  const V = await vector(z, x, y), [lat] = lonlat(z, x, y + .5), k = 40075016.7 * Math.cos(lat * Math.PI / 180), [c, g] = ctxOf('map', res);
+  const s = res / EXT; g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#26323f'; g.fillRect(0, 0, res, res); g.setTransform(s, 0, 0, s, 0, 0); g.lineCap = 'round';
+  const px = EXT / res;
+  for (const f of V.landcover || []) if (f.type === 3) { const q = f.p.class; g.fillStyle = q === 'wood' ? '#28433d' : q === 'ice' ? '#7d90a3' : q === 'sand' ? '#4a4840' : '#2b413f'; pathOf(g, f, 1); g.fill(); }
+  g.fillStyle = '#0d1722'; for (const f of V.water || []) if (f.type === 3) { pathOf(g, f, 1); g.fill(); }
+  const R = roadsBy(V), m = EXT / (k / 2 ** z);
+  for (const q of ORDER) if (R[q] && (ROAD[q] > 6 || z > 12)) lines(g, R[q], Math.max(ROAD[q] * m, px * (ROAD[q] > 14 ? 1.3 : .7)), ROAD[q] > 14 ? '#8b7a58' : '#4a5a6b');
+  if (z >= 13) { g.fillStyle = '#46586a'; for (const f of V.building || []) if (f.type === 3) { pathOf(g, f, 1); g.fill(); } }
+  const bmp = c.transferToImageBitmap(); return [{ bmp, places: places(V, z, x, y) }, [bmp]];
+}
+
+const API = { ground, cell, map };
+onmessage = async ({ data: q }) => {
+  if (q.op === 'init') { TILES = q.tiles; return; }
+  try { const [r, t] = await API[q.op](q); postMessage({ id: q.id, r }, t); }
+  catch (e) { postMessage({ id: q.id, err: String(e && e.stack || e) }); }
+};
