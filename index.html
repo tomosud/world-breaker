@@ -15,7 +15,7 @@
 
 <div id="hud">
   <div class="tl"><div id="place"></div><div id="place2"></div><div id="ll"></div></div>
-  <div class="tr"><div><b id="blds">0</b><span>棟 破壊</span></div><div><b id="tons">0</b><span>トン 瓦礫</span></div></div>
+  <div class="tr"><div><b id="blds">0</b><span>棟 破壊</span></div><div class="yen"><span>被害総額</span><b id="yen">0</b><span>円</span></div><div id="gain"></div></div>
   <ul id="log" aria-live="off"></ul>
   <div id="cross"></div><div id="target"></div><div id="combo"></div>
   <div class="bl"><div><b id="spd">0</b><span>km/h</span></div><div><b id="alt">0</b><span>m</span></div><i id="fly">飛行中</i></div>
@@ -35,7 +35,7 @@
     <label>画質 <select id="qual"><option value="auto">自動</option><option value="low">軽い</option><option value="high">きれい</option></select></label>
     <button id="mute">音 オン</button>
   </div>
-  <dl><dt>W A S D</dt><dd>移動</dd><dt>マウス</dt><dd>視点・クリックで攻撃</dd><dt>Space</dt><dd>ジャンプ・上昇</dd><dt>F / Space 2回</dt><dd>飛行の切り替え</dd><dt>C</dt><dd>下降</dd><dt>Shift</dt><dd>加速（体当たりで貫通）</dd><dt>1–4 / 右クリック</dt><dd>武器の切り替え</dd><dt>T / R</dt><dd>時刻を進める・戻す</dd><dt>M / H</dt><dd>地図・表示を隠す</dd></dl>
+  <dl><dt>W A S D</dt><dd>移動</dd><dt>マウス</dt><dd>視点・クリックで攻撃</dd><dt>Space</dt><dd>ジャンプ・上昇</dd><dt>F / Space 2回</dt><dd>飛行の切り替え</dd><dt>C</dt><dd>下降</dd><dt>Shift</dt><dd>加速（体当たりで貫通）</dd><dt>1–4 / 右クリック</dt><dd>武器の切り替え</dd><dt>T / R</dt><dd>時刻を進める・戻す</dd><dt>ゲームパッド</dt><dd>A ジャンプ・Y 飛行・LT 加速・RT 攻撃・LB/RB 武器</dd><dt>M / H</dt><dd>地図・表示を隠す</dd></dl>
 </main>
 
 <section id="map" aria-label="世界地図"><canvas></canvas><div class="mt"><button id="closeMap">戻る</button><button id="zi" aria-label="拡大">＋</button><button id="zo" aria-label="縮小">−</button></div><button id="goPin" class="go" hidden></button><p>行きたい場所をクリック</p></section>

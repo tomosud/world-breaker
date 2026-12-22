@@ -63,3 +63,6 @@ footer{position:fixed;right:12px;bottom:6px;font-size:11px;color:#dfe5ea;text-sh
 #target{left:0;right:0;top:calc(50% + 22px);text-align:center;font-size:14px;font-weight:600}
 @keyframes in{from{opacity:0;transform:translateX(-10px)}}
 @media (prefers-reduced-motion:reduce){#log li{animation:none}}
+.tr .yen b{font-size:32px;margin-left:8px}
+#gain{font-size:17px;font-weight:700;color:#ffc9a6;opacity:0;transition:opacity .3s;font-variant-numeric:tabular-nums}#gain.on{opacity:1}
+#log li span{white-space:nowrap}

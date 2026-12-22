@@ -25,6 +25,8 @@ export class Audio { // すべて WebAudio で合成（音声ファイルなし�
     const k = 1 / (1 + (alt / 90) ** 1.4), a = Math.min(1, cars / 40), p = Math.min(1, crowd / 45); this.hum.setTargetAtTime((a * .34 + p * .04) * k, t, .5); this.tyre.setTargetAtTime(a * .06 * k, t, .5); this.mur.setTargetAtTime(p * .11 * k * (.75 + .25 * Math.sin(t * 1.9) * Math.sin(t * .73)), t, .3); this.siren.setTargetAtTime(Math.min(1, alarm) * .016 * (.6 + .4 * Math.sin(t * .31)) * (cars ? 1 : 0) * Math.max(.25, k), t, 1.2);
     if (k > .3 && Math.random() < dt * a * .16) this.horn(60 + Math.random() * 140, Math.random() * 1.6 - .8); if (k > .4 && a > .3 && p > .2 && Math.random() < dt * .09) this.crossing(jp);
   }
+  clank(m, a) { if (this.lim('k', .045) || a < .06) return; const f = (m > 2 ? 190 : m > .7 ? 420 : 900) * (.8 + Math.random() * .5); this.tone(.16 * a, f, f * .82, .22 + m * .05, 'triangle'); this.tone(.07 * a, f * 2.76, f * 2.5, .14, 'sine'); this.noise(.3 * a, 2600, 500, .13, 0, 'bandpass'); }
+  mega(d) { if (!this.c) return; const v = 1.5 / (1 + d / 700), t = Math.min(1.2, d / 700); this.noise(v, 5200, 45, 5.5, t); this.tone(v, 70, 17, 4.5, 'sine', t); this.noise(v * .5, 420, 40, 7, t + .35); }
   groan(d) { if (this.lim('g', .8)) return; const v = .22 / (1 + d / 200); this.tone(v, 74, 38, 1.7, 'sawtooth'); this.noise(v * 2, 300, 60, 2.4); }
   shot() { if (this.lim('s', .04)) return; this.tone(.22, 900, 130, .22, 'triangle'); this.noise(.16, 3400, 500, .16); }
   whoosh() { if (this.lim('w', .2)) return; this.noise(.6, 240, 1500, .7, 0, 'bandpass'); }

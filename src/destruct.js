@@ -5,6 +5,7 @@ import { MeshBuf, hash, inPoly } from './meshbuf.js';
 import { buildGeo } from './world.js';
 import { buildingMat, simple } from './shaders.js';
 
+const PRICE = [85e3, 105e3, 165e3, 45e3, 160e3, 3e5]; // 1m³ あたりの被害額（円）。種類ごとのざっくりした再建費
 const mb = new MeshBuf(40000, 60000);
 
 function clip(poly, px, pz, qx, qz, tag) { // poly: [x,z,tag]… 半平面で切る。tag は「その頂点から出る辺」の素性
@@ -92,8 +93,19 @@ export class Broken {
     for (const c of this.list) { const dx = c.cx - x, dz = c.cz - z, h = dx * dx + dz * dz; if (h > R * R) continue; for (let k = 0; k < nl; k++) { const q = c.n * nl + k; if (!this.alive[q]) continue; const yy = this.base + (k + .5) * this.lh, dy = Math.max(0, Math.abs(yy - y) - this.lh * .4), D = Math.sqrt(h + dy * dy); if (D < R * (.72 + .36 * hash(q, 77))) { this.alive[q] = 0; n++; out.push(c, k); } } }
     if (n) { this.left -= n; this.dirty = true; } return n;
   }
+  slice(o, d0, d1, n, len, out) { // d0→d1 に振った光線の面が通るかたまりだけを抜く。o はセル相対
+    let k0 = 0; const nl = this.nl, S = Math.max(this.sa, this.sb), hs = S * .5, hn = n ? .5 * (S * Math.hypot(n.x, n.z) + this.lh * Math.abs(n.y)) * .92 : 0, tol = hs * .9;
+    for (const c of this.list) { const x = c.cx - o.x, z = c.cz - o.z; for (let k = 0; k < nl; k++) {
+      const q = c.n * nl + k; if (!this.alive[q]) continue; const y = this.base + (k + .5) * this.lh - o.y, a1 = x * d1.x + y * d1.y + z * d1.z; if (a1 < 0 || a1 > len + hs) continue;
+      if (n) { const h = x * n.x + y * n.y + z * n.z; if (Math.abs(h) > hn) continue; const s0 = (d0.y * z - d0.z * y) * n.x + (d0.z * x - d0.x * z) * n.y + (d0.x * y - d0.y * x) * n.z, s1 = (y * d1.z - z * d1.y) * n.x + (z * d1.x - x * d1.z) * n.y + (x * d1.y - y * d1.x) * n.z; if (s0 < -tol || s1 < -tol) continue; }
+      else { const ex = x - d1.x * a1, ey = y - d1.y * a1, ez = z - d1.z * a1; if (Math.hypot(ex, ez) > hs || Math.abs(ey) > this.lh * .52 + hs * .1) continue; }
+      this.alive[q] = 0; k0++; out.push(c, k); } }
+    if (k0) { this.left -= k0; this.dirty = true; } return k0;
+  }
+  worth() { let a = 0; for (const c of this.list) a += c.A; return a * this.nl * this.lh * PRICE[this.style]; }
   unsupported() { // 支えを失った部分を連結成分ごとに返す
-    const nl = this.nl, A = this.alive, N = A.length, S = new Uint8Array(N), Q = []; for (const c of this.list) if (A[c.n * nl]) { S[c.n * nl] = 1; Q.push(c.n * nl); }
+    const nl = this.nl, A = this.alive, N = A.length, S = new Uint8Array(N), Q = [], pit = !this.mh && this.w.cgrid.size; for (const c of this.list) if (A[c.n * nl] && !(pit && this.w.off(this.ox + c.cx, this.oz + c.cz) < -1.5)) { // 足元が掘れた柱は支えにならない
+      S[c.n * nl] = 1; Q.push(c.n * nl); }
     const need = this.style === 4 ? .15 : .34; let lost = nl;
     for (let k = 0; k < nl; k++) { // 下の階から順に、柱→はり出し（2 マスまで）で支持を伝える
       if (k) for (const c of this.list) { const q = c.n * nl + k; if (A[q] && S[q - 1]) S[q] = 1; }
@@ -135,12 +147,25 @@ class Falling {
 const ND = 2400;
 export class Destruction {
   constructor(w, fx, audio) {
-    this.w = w; this.fx = fx; this.audio = audio; this.q = []; this.fall = []; this.dirty = new Set(); this.check = new Set(); this.time = 0; this.shake = 0; this.score = { cells: 0, blds: 0, tons: 0, trees: 0 }; this.onBreak = () => { }; this.onBlast = () => { }; this.onCrush = () => { }; this.onGas = () => { }; this.gas = [];
+    this.w = w; this.fx = fx; this.audio = audio; this.q = []; this.fall = []; this.dirty = new Set(); this.check = new Set(); this.time = 0; this.shake = 0; this.score = { cells: 0, blds: 0, yen: 0, trees: 0 }; this.onBreak = () => { }; this.onBlast = () => { }; this.onCrush = () => { }; this.onGas = () => { }; this.gas = []; this.gain = 0; this.onDent = () => { };
     const g = new THREE.BoxGeometry(1, 1, 1, 1, 1, 1).toNonIndexed(), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); p.setXYZ(i, x * (.7 + hash(x * 9, y * 9, z * 9) * .6), y * (.6 + hash(y * 9, z * 9, x * 9) * .7), z * (.7 + hash(z * 9, x * 9, y * 9) * .6)); } g.computeVertexNormals();
     this.im = new THREE.InstancedMesh(g, simple({}, 'float n=vn(vWP.xz*3.+vWP.y*2.); diffuseColor.rgb*=.65+.6*n;', 'debris'), ND); this.im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(ND * 3), 3); this.im.instanceMatrix.array.fill(0); this.im.frustumCulled = false; this.im.castShadow = this.im.receiveShadow = true; w.scene.add(this.im);
     this.dp = new Float32Array(ND * 3); this.dv = new Float32Array(ND * 3); this.da = new Float32Array(ND * 4); this.ds = new Float32Array(ND * 3); this.dw = new Float32Array(ND); this.dg = new Float32Array(ND); this.on = new Uint8Array(ND); this.head = 0; this.attract = []; this.m4 = new THREE.Matrix4(); this.qt = new THREE.Quaternion(); this.v1 = new THREE.Vector3(); this.v2 = new THREE.Vector3(); this.v3 = new THREE.Vector3();
   }
   reset() { this.q.length = this.gas.length = 0; for (const f of this.fall) f.end(); this.fall.length = 0; this.dirty.clear(); this.check.clear(); this.on.fill(0); this.im.instanceMatrix.array.fill(0); this.im.instanceMatrix.needsUpdate = true; this.attract.length = 0; }
+  cost(y) { this.score.yen += y; this.gain += y; this.gainT = 1.8; }
+  kick(x, z, r) { const { dp, dv, ds, on, dw } = this; for (let i = 0; i < ND; i++) { const a = i * 3; if (on[i] || !ds[a] || !this.im.instanceMatrix.array[i * 16 + 15]) continue; const X = dp[a] - x, Z = dp[a + 2] - z, d = Math.hypot(X, Z); if (d > r) continue; const s = (1 - d / r) * 9; on[i] = 1; dv[a] = X / (d + 1) * s; dv[a + 1] = s * (.6 + Math.random()); dv[a + 2] = Z / (d + 1) * s; dw[i] = (Math.random() - .5) * 8; } }
+  slice(o, d0, d1, len) { // レーザー：前フレームとの間を隙間なく面で切る
+    const n = new THREE.Vector3().crossVectors(d0, d1), ang = n.length(), N = ang > 2e-4 ? n.divideScalar(ang) : null, mid = d0.clone().add(d1).normalize(), s = this.w.k / 65536;
+    for (const c of this.w.cells.values()) {
+      if (!c.n) continue; const px = c.ox + s / 2 - o.x, pz = c.oz + s / 2 - o.z, cr = s * .71 + c.maxR, dh = Math.hypot(mid.x, mid.z) || 1e-6, a = (px * mid.x + pz * mid.z) / dh; if (a < -cr || a > len + cr || Math.abs(px * mid.z - pz * mid.x) / dh > cr + Math.max(0, a) * ang) continue; const m = c.meta;
+      for (let i = 0; i < c.n; i++) {
+        const q = i * 16, x = m[q + 4] + c.ox - o.x, z = m[q + 5] + c.oz - o.z, r = m[q + 6], b = c.broken[i]; if (b && !b.left) continue; const t = (x * mid.x + z * mid.z) / dh; if (t < -r || t > len + r || Math.abs(x * mid.z - z * mid.x) / dh > r + Math.max(0, t) * ang * .6 + 1) continue; const y = o.y + mid.y / dh * t, sl = Math.abs(mid.y / dh) * r + Math.max(0, t) * ang + 3; if (y + sl < m[q + 2] || y - sl > m[q + 3]) continue;
+        if (!b) { const K = Math.min(9, 1 + Math.ceil(ang * Math.max(t, 1) / 2.5)); let ok = false; for (let j = 0; j <= K && !ok; j++) { const v = d0.clone().lerp(d1, j / K).normalize(); ok = this.w.rayPrism(this.w.rings(c, i), m[q + 2], m[q + 3], o.x - c.ox, o.y, o.z - c.oz, v, len) < len; } if (!ok) continue; }
+        this.q.push({ c, i, at: this.time + Math.max(0, t) / 2500, cut: { o: o.clone(), d0, d1, N, len } });
+      }
+    }
+  }
   chunk(x, y, z, vx, vy, vz, s, c) {
     const i = this.head; this.head = (i + 1) % ND; const a = i * 3; this.dp[a] = x; this.dp[a + 1] = y; this.dp[a + 2] = z; this.dv[a] = vx; this.dv[a + 1] = vy; this.dv[a + 2] = vz; const r = Math.random; this.ds[a] = s * (.5 + r()); this.ds[a + 1] = s * (.25 + r() * .6); this.ds[a + 2] = s * (.5 + r() * .9);
     this.v1.set(r() - .5, r() - .5, r() - .5).normalize(); this.da.set([this.v1.x, this.v1.y, this.v1.z, r() * 6], i * 4); this.dw[i] = (r() - .5) * 9; this.dg[i] = this.w.heightAt(x + vx * .8, z + vz * .8); this.on[i] = 1; const k = .75 + r() * .4; this.im.instanceColor.array.set([Math.pow(c[0] / 255, 2.2) * k, Math.pow(c[1] / 255, 2.2) * k, Math.pow(c[2] / 255, 2.2) * k], a); this.im.instanceColor.needsUpdate = true;
@@ -148,14 +173,15 @@ export class Destruction {
   get(c, i) { let B = c.broken[i]; if (!B) { B = new Broken(this.w, c, i); c.broken[i] = B; this.w.broken.set(B.key, B); B.remesh(); if (c.mesh) this.w.hide(c, i); } B.used = this.time; return B; }
   blast(p, r, o = {}) { // 半径 r の爆発。距離に応じて波のように伝わる
     const L = this.w.near(p.x, p.z, r * 1.15 + 2); for (const [c, i] of L) { const m = c.meta, a = i * 16; if (p.y - r * 1.15 > m[a + 3] || p.y + r * 1.15 < m[a + 2]) continue; const d = Math.hypot(m[a + 4] + c.ox - p.x, m[a + 5] + c.oz - p.z) - m[a + 6]; this.q.push({ c, i, x: p.x, y: p.y, z: p.z, r, at: this.time + Math.max(0, d) / 260, k: o.kick ?? 1 }); }
-    this.onBlast(p, r); if (r > 2.5) this.w.fellTrees(p.x, p.z, r * .9, (x, y, z) => { if (y < p.y - r || y > p.y + r) return; this.score.trees++; const a = Math.atan2(z - p.z, x - p.x), s = 12 + Math.random() * 14; for (let j = 0; j < 2; j++) this.chunk(x, y + 2 + j * 2, z, Math.cos(a) * s, 8 + Math.random() * 10, Math.sin(a) * s, 1.1, j ? [70, 104, 48] : [96, 74, 52]); });
+    this.onBlast(p, r, o); if (r > 2.5) this.w.fellTrees(p.x, p.z, r * .9, (x, y, z) => { if (y < p.y - r || y > p.y + r) return; this.score.trees++; this.cost(3e5); const a = Math.atan2(z - p.z, x - p.x), s = 12 + Math.random() * 14; for (let j = 0; j < 2; j++) this.chunk(x, y + 2 + j * 2, z, Math.cos(a) * s, 8 + Math.random() * 10, Math.sin(a) * s, 1.1, j ? [70, 104, 48] : [96, 74, 52]); });
   }
   debris(B, gone, x, y, z, kick) {
-    const nl = B.nl, n = gone.length / 2, lim = Math.min(n, 46), st = n / lim; let vol = 0; for (let i = 0; i < gone.length; i += 2) vol += gone[i].A * B.lh; this.score.cells += n; this.score.tons += vol * .35;
+    const nl = B.nl, n = gone.length / 2, lim = Math.min(n, 46), st = n / lim; let vol = 0; for (let i = 0; i < gone.length; i += 2) vol += gone[i].A * B.lh; this.score.cells += n; this.cost(vol * PRICE[B.style]);
     for (let q = 0; q < lim; q++) { const i = Math.floor(q * st) * 2, c = gone[i], k = gone[i + 1], cx = B.ox + c.cx, cy = B.base + (k + .5) * B.lh, cz = B.oz + c.cz; let dx = cx - x, dy = cy - y, dz = cz - z; const l = Math.hypot(dx, dy, dz) || 1, pc = n < 12 ? 3 : 1; for (let j = 0; j < pc; j++) { const s = kick * (7 + Math.random() * 20), J = () => (Math.random() - .5) * 9; this.chunk(cx + J() * .15 * B.S * .5, cy + J() * .1 * B.lh * .4, cz + J() * .15 * B.S * .5, dx / l * s + J(), dy / l * s + 4 + Math.random() * 9 * kick, dz / l * s + J(), Math.min(4.2, B.S * (.25 + Math.random() * .3)), Math.random() < .5 ? B.C : [122, 116, 108]); } }
     const pf = Math.min(9, 2 + n / 12); for (let q = 0; q < pf; q++) { const i = Math.floor(Math.random() * n) * 2, c = gone[i]; this.fx.dust(B.ox + c.cx, B.base + (gone[i + 1] + .5) * B.lh, B.oz + c.cz, B.S * 1.3 + 2, B.C); }
     this.tally(B);
   }
+  cutFx(B, out) { let vol = 0; const n = out.length / 2; for (let i = 0; i < out.length; i += 2) vol += out[i].A * B.lh; this.score.cells += n; this.cost(vol * PRICE[B.style]); for (let j = 0; j < Math.min(5, n); j++) { const i = Math.floor(Math.random() * n) * 2, c = out[i], x = B.ox + c.cx, y = B.base + (out[i + 1] + .5) * B.lh, z = B.oz + c.cz, r = () => (Math.random() - .5) * 9; this.chunk(x, y, z, r(), 2 + Math.random() * 4, r(), Math.min(1.6, B.S * .22), [255, 150, 70]); this.fx.puff(x, y, z, r() * .3, 1, r() * .3, B.S * .5, 1, .45, 9, 3.2, 1.2, .8, 1); if (j < 2) this.fx.puff(x, y, z, r() * .3, 3, r() * .3, B.S * .4, 1.6, 1.8, .2, .19, .18, .4); } this.tally(B); }
   above(B) { // 上に載っている別棟（塔の上層など）も、下を失えば落ちる
     if (B.style === 4) return; const X = B.ox + B.cx, Z = B.oz + B.cz;
     for (const [c, i] of this.w.near(X, Z, B.rad)) {
@@ -166,15 +192,16 @@ export class Destruction {
   }
   tally(B) { if (!B.counted && B.left < B.total * .35) { B.counted = true; if (B.style !== 4 && this.onBreak(B) !== false) this.score.blds++; } }
   crushed(B, gone, f) {
-    let y = 1e9, vol = 0; for (let i = 0; i < gone.length; i += 2) { y = Math.min(y, B.base + gone[i + 1] * B.lh); vol += gone[i].A * B.lh; } y = Math.max(B.gy, y - f.drop); const n = gone.length / 2; this.score.cells += n; this.score.tons += vol * .35;
+    let y = 1e9, vol = 0; for (let i = 0; i < gone.length; i += 2) { y = Math.min(y, B.base + gone[i + 1] * B.lh); vol += gone[i].A * B.lh; } y = Math.max(B.gy, y - f.drop); const n = gone.length / 2; this.score.cells += n; this.cost(vol * PRICE[B.style]);
     const lim = Math.min(26, n * 2); for (let q = 0; q < lim; q++) { const c = gone[Math.floor(Math.random() * n) * 2], a = Math.atan2(c.cz - B.cz, c.cx - B.cx) + (Math.random() - .5) * 1.4, s = 5 + Math.random() * Math.min(24, 8 + B.rad * .4); this.chunk(B.ox + c.cx, y + Math.random() * B.lh, B.oz + c.cz, Math.cos(a) * s, 3 + Math.random() * 9, Math.sin(a) * s, Math.min(4, B.S * (.25 + Math.random() * .35)), Math.random() < .5 ? B.C : [126, 120, 112]); }
     const pf = Math.min(12, 2 + n / 8); for (let q = 0; q < pf; q++) { const c = gone[Math.floor(Math.random() * n) * 2], a = Math.atan2(c.cz - B.cz, c.cx - B.cx), s = 5 + Math.random() * 14 + Math.min(10, B.rad * .2); this.fx.dust(B.ox + c.cx, y + 2, B.oz + c.cz, Math.min(26, B.S * 1.7 + 3 + B.rad * .12), B.C, Math.cos(a) * s, 1 + Math.random() * 4, Math.sin(a) * s); }
-    const d = Math.hypot(B.ox + B.cx - this.w.eye.x, B.oz + B.cz - this.w.eye.z); this.shake = Math.max(this.shake, Math.min(1, vol / 2500) * 60 / (60 + d)); this.audio.crush(Math.min(1, vol / 3000), d); if (y < B.gy + 12) this.onCrush(B.ox + B.cx, B.gy, B.oz + B.cz, B.rad, vol); this.tally(B);
+    const d = Math.hypot(B.ox + B.cx - this.w.eye.x, B.oz + B.cz - this.w.eye.z); this.shake = Math.max(this.shake, Math.min(1, vol / 2500) * 60 / (60 + d)); this.audio.crush(Math.min(1, vol / 3000), d); if (y < B.gy + 12) this.onCrush(B.ox + B.cx, B.gy, B.oz + B.cz, B.rad, vol); this.tally(B); if (!B.dent && B.style < 4 && B.left < B.total * .15) { B.dent = 1; this.onDent(B.ox + B.cx, B.oz + B.cz, B.rad); }
   }
   step(dt) {
     this.time += dt; const t0 = performance.now(); let n = 0;
     if (this.q.length) { this.q.sort((a, b) => a.at - b.at); while (this.q.length && this.q[0].at <= this.time && performance.now() - t0 < 6) {
       const q = this.q.shift(); let { c, i } = q; if (c.dead) { const k = this.w.bkey(c, i), b = this.w.broken.get(k); if (!b) continue; c = null; q.B = b; }
+      if (q.cut) { const B = q.B || this.get(c, i), u = q.cut, out = []; if (B.left && B.slice({ x: u.o.x - B.ox, y: u.o.y, z: u.o.z - B.oz }, u.d0, u.d1, u.N, u.len, out)) { this.dirty.add(B); this.check.add(B); this.cutFx(B, out); } continue; }
       if (c && !c.broken[i] && !this.touches(c, i, q)) continue; const B = q.B || this.get(c, i); if (!B.left) continue; const out = []; if (!B.hit(q.x - B.ox, q.y, q.z - B.oz, q.r, out)) continue; this.dirty.add(B); this.check.add(B); this.debris(B, out, q.x, q.y, q.z, q.k);
       if (!B.gas && B.style < 4 && this.gas.length < 3) { B.gas = 1; if (Math.random() < .035) { const j = Math.floor(Math.random() * out.length / 2) * 2, c = out[j]; this.gas.push({ t: .5 + Math.random() * 1.4, B, x: B.ox + c.cx, y: B.base + (out[j + 1] + .5) * B.lh, z: B.oz + c.cz, r: Math.min(26, 9 + B.S * 1.3) }); } } // まれに屋内で誘爆
     } }

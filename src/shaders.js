@@ -94,8 +94,8 @@ export const buildingMat = patch(new THREE.MeshLambertMaterial(), {
 export function groundMat(map, glow, uni) {
   const m = new THREE.MeshLambertMaterial(); m.userData.uniforms = { tMap: { value: map }, tGlow: { value: glow } };
   return patch(m, {
-    key: 'gnd', vHead: 'attribute vec2 aUv; varying vec2 vU;', vMain: 'vU=aUv;',
-    head: `uniform sampler2D tMap,tGlow; varying vec2 vU;
+    key: 'gnd', vHead: 'attribute vec2 aUv; attribute float aDm; varying vec2 vU; varying float vDm;', vMain: 'vU=aUv; vDm=aDm;',
+    head: `uniform sampler2D tMap,tGlow; varying vec2 vU; varying float vDm;
     float wv(vec2 p,float t){ return vn(p*.12+t*.35)*1.6+vn(p*.33-t*.5)*.7+vn(p.yx*.9+t*.9)*.28; }`,
     body: `
     vec3 c=texture2D(tMap,vU).rgb; float gl=texture2D(tGlow,vU).r; float dist=length(cameraPosition-vWP);
@@ -106,6 +106,7 @@ export function groundMat(map, glow, uni) {
     float slope=1.-N.y; float rk=smoothstep(.22,.42,slope+n2*.08); vec3 rock=mix(vec3(.16,.135,.115),vec3(.34,.30,.26),vn(vec2(vWP.y*.09+n2*3.,n3*4.)))*(.75+.5*n1);
     c=mix(c,rock,rk*(1.-water));
     float sn=smoothstep(uSnow-150.,uSnow+350.,vWP.y+(n2-.5)*90.+(n1-.5)*70.+(n3-.5)*420.)*smoothstep(.62,.32,slope); c=mix(c,vec3(.86,.90,.96),sn*(1.-water*.6));
+    if(vDm>.01){ float k=smoothstep(.12,.55,vDm+(n1-.5)*.3+(n4-.5)*.18), st=vn(vec2(vWP.y*2.2+n1,n2*5.)); vec3 soil=mix(vec3(.055,.043,.034),vec3(.21,.155,.105),n1*.55+st*.35)*(.75+.5*n4); c=mix(c,soil*mix(1.,.42,smoothstep(.75,1.,vDm)*(1.-n1*.5)),k); gl*=1.-k; }
     vec3 emi=vec3(0.);
     if(water>.01){
       float e=.6, fdw=exp(-dist/900.), a=wv(vWP.xz,uTime); vec3 wn=normalize(vec3(a-wv(vWP.xz+vec2(e,0.),uTime),e*7./(.12+fdw),a-wv(vWP.xz+vec2(0.,e),uTime)));
