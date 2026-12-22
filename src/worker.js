@@ -57,7 +57,7 @@ const demTile = (z, x, y) => dem.get(`${z}/${x}/${y}`, async () => {
 /* ---------- MVT デコーダ ---------- */
 const td = new TextDecoder();
 function decode(b) {
-  const want = { building: 1, water: 1, waterway: 1, landcover: 1, landuse: 1, transportation: 1, aeroway: 1, place: 1 };
+  const want = { building: 1, water: 1, waterway: 1, landcover: 1, landuse: 1, transportation: 1, aeroway: 1, place: 1, poi: 1 };
   const out = {}, dv = new DataView(b.buffer, b.byteOffset, b.byteLength); let p = 0;
   const vi = () => { let r = 0, s = 1, x; do { x = b[p++]; r += (x & 127) * s; s *= 128; } while (x & 128); return r; };
   const skip = w => { if (w === 0) vi(); else if (w === 2) { const l = vi(); p += l; } else if (w === 5) p += 4; else p += 8; };
@@ -357,6 +357,28 @@ function buildings(V, zs, k, tx, ty) { // タイル単位で 1 度だけ整形
   }
   return V._b = B;
 }
+const NOPOI = /bus|parking|bicycle|waste|bench|gate|bollard|toilet|recycling|drinking|telephone|post_box|atm|entrance|information|picnic|swimming|pitch|playground|garden|park$|stile|cycle_barrier|lift_gate|motorcycle|charging|vending|shelter/;
+function pois(V, k) { // 名前のある施設（壊した建物の名前に使う）
+  if (V._p) return V._p; const m = k / 16384 / EXT, o = [];
+  for (const f of V.poi || []) {
+    const n = f.p['name:ja'] || f.p.name; if (!n || !f.g[0] || NOPOI.test(f.p.class) || NOPOI.test(f.p.subclass)) continue; const [x, y] = f.g[0]; if (x < 0 || y < 0 || x >= EXT || y >= EXT) continue;
+    o.push({ n, c: f.p.class, s: f.p.subclass, r: f.p.rank || 999, x: (x & 1023) * m, z: (y & 1023) * m, cell: (x >> 10) + 4 * (y >> 10) });
+  }
+  return V._p = o;
+}
+const KIND = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'path'];
+async function roads({ x, y, k }) { // 車と歩行者が通る線（z14 タイル単位、メートル）
+  const V = await vector(14, x, y), sc = 64, X0 = x * sc - .5, Y0 = y * sc - .5, H0 = await ready(12, X0 - 8, Y0 - 8, X0 + sc + 8, Y0 + sc + 8), m = k / 16384 / EXT, H = (a, b) => H0(X0 + a / 64, Y0 + b / 64), info = [], pts = [];
+  for (const f of V.transportation || []) {
+    const c = KIND.indexOf(f.p.class); if (f.type !== 2 || c < 0 || f.p.brunnel === 'tunnel' || f.p.indoor || f.p.layer < 0 || f.p.level < 0) continue; const br = f.p.brunnel === 'bridge'; if (br && c > 5) continue;
+    const lay = Math.max(1, Math.min(4, f.p.layer || 1));
+    for (const r of f.g) {
+      let len = 0; for (let i = 2; i < r.length; i += 2) len += Math.hypot(r[i] - r[i - 2], r[i + 1] - r[i - 1]); if (len * m < 12) continue; const n = r.length, a = br && H(r[0], r[1]), b = br && H(r[n - 2], r[n - 1]); let s = 0; info.push(pts.length / 3, n / 2, ROAD[f.p.class], c, f.p.oneway || 0, len * m);
+      for (let i = 0; i < n; i += 2) { if (i) s += Math.hypot(r[i] - r[i - 2], r[i + 1] - r[i - 1]); pts.push(r[i] * m, r[i + 1] * m, br ? Math.max(H(r[i], r[i + 1]), a + (b - a) * s / len) + lay * 6 + 1 : -1e4); }
+    }
+  }
+  const I = Float32Array.from(info), P = Float32Array.from(pts); return [{ info: I, pts: P }, [I.buffer, P.buffer]];
+}
 const mb = new MeshBuf(60000, 120000);
 async function cell({ x, y, k, level }) { // z16 セル
   const xs = x >> 2, ys = y >> 2, dz = 12, sc = 256 / 16, X0 = x * sc - .5, Y0 = y * sc - .5;
@@ -423,7 +445,7 @@ async function cell({ x, y, k, level }) { // z16 セル
     meta.set([b.n, gy, y0, y1, wx, wz, rad, i0, mb.ni - i0, rs, R.length, (C[0] << 16) | (C[1] << 8) | C[2], style, seed, b.ar, b.mh], bi * 16);
   }
   const geo = mb.out(), trees = level ? plant(V, x, y, k, m, H, ox, oy, lat) : new Float32Array(0), RI = Int32Array.from(ri), PT = Float32Array.from(pts);
-  return [{ geo, meta, ri: RI, pts: PT, trees }, [geo.pos.buffer, geo.nor.buffer, geo.col.buffer, geo.uv.buffer, geo.info.buffer, geo.idx.buffer, meta.buffer, RI.buffer, PT.buffer, trees.buffer]];
+  return [{ geo, meta, ri: RI, pts: PT, trees, pois: pois(V, k).filter(p => p.cell === id) }, [geo.pos.buffer, geo.nor.buffer, geo.col.buffer, geo.uv.buffer, geo.info.buffer, geo.idx.buffer, meta.buffer, RI.buffer, PT.buffer, trees.buffer]];
 }
 function plant(V, x, y, k, m, H, ox, oy, lat) {
   const S = 112, [, c] = ctxOf('mask', S), w = 1 / m;
@@ -457,7 +479,7 @@ async function map({ z, x, y, res }) {
   const bmp = c.transferToImageBitmap(); return [{ bmp, places: places(V, z, x, y) }, [bmp]];
 }
 
-const API = { ground, cell, map };
+const API = { ground, cell, map, roads };
 onmessage = async ({ data: q }) => {
   if (q.op === 'init') { TILES = q.tiles; return; }
   try { const [r, t] = await API[q.op](q); postMessage({ id: q.id, r }, t); }

@@ -6,6 +6,7 @@ import { FX } from './fx.js';
 import { Player } from './player.js';
 import { Audio } from './audio.js';
 import { WorldMap } from './map.js';
+import { Traffic } from './traffic.js';
 
 const $ = s => document.querySelector(s), V3 = THREE.Vector3, clamp = THREE.MathUtils.clamp;
 const SPOTS = [
@@ -13,7 +14,7 @@ const SPOTS = [
   ['ニューヨーク', 40.7520, -73.9875, 160], ['パリ', 48.8560, 2.2995, 40], ['ロンドン', 51.5030, -0.1235, 60], ['ドバイ', 25.1925, 55.2745, 0], ['香港', 22.2855, 114.1580, 180], ['シンガポール', 1.2860, 103.8560, 280],
   ['上海', 31.2385, 121.4920, 90], ['シカゴ', 41.8840, -87.6240, 250], ['サンフランシスコ', 37.7890, -122.3970, 260], ['バルセロナ', 41.4010, 2.1740, 0], ['ローマ', 41.8905, 12.4945, 60], ['ギザ', 29.9775, 31.1370, 250], ['シドニー', -33.8622, 151.2108, 0], ['リオデジャネイロ', -22.9640, -43.1760, 0], ['グランドキャニオン', 36.0600, -112.1400, 0], ['マッターホルン', 46.0000, 7.7300, 230], ['富士山', 35.4400, 138.7600, 200]
 ];
-const audio = new Audio(); let R, scene, cam, post, world, pool, D, fx, P, map, sun, hemi, sky, tod = 16.6, mode = 'menu', loc = null, loading = 0, wpn = 0, cool = 0, laser = false, dprK = 1, hit = 0, qual = localStorage.wbQuality || 'auto', combo = 0, comboT = 0, spawnTok = 0;
+const audio = new Audio(); let TR, alarm = 0, R, scene, cam, post, world, pool, D, fx, P, map, sun, hemi, sky, tod = 16.6, mode = 'menu', loc = null, loading = 0, wpn = 0, cool = 0, laser = false, dprK = 1, hit = 0, qual = localStorage.wbQuality || 'auto', combo = 0, comboT = 0, spawnTok = 0;
 const key = {}, k = { jump: false }, mouse = { l: false }, shots = [], holes = []; let lastSpace = 0;
 
 async function boot() {
@@ -22,7 +23,7 @@ async function boot() {
   hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1); scene.add(hemi); sun = new THREE.DirectionalLight(0xffffff, 4); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.radius = 1.6; scene.add(sun, sun.target);
   const tj = await (await fetch('https://tiles.openfreemap.org/planet')).json(); pool = new Pool(Math.min(3, Math.max(2, (navigator.hardwareConcurrency || 4) - 3)), tj.tiles[0]);
   world = new World(scene, pool); world.eye = cam.position; fx = new FX(scene, world); D = new Destruction(world, fx, audio); P = new Player(scene, world); map = new WorldMap($('#map canvas'), pool, pick);
-  D.onBreak = () => { combo++; comboT = 2.5; };
+  TR = new Traffic(world, fx, audio, pool); D.onBlast = (p, r) => { TR.blast(p, r); if (r > 4) alarm = Math.min(1.6, alarm + .25); }; D.onCrush = (...a) => TR.crush(...a); D.onBreak = broke; TR.boom = D.onGas = (p, r) => boom(new V3(p.x, p.y, p.z), r, 1.5);
   P.onSmash = (p, s) => { const r = Math.min(26, 4 + s * .035); D.blast(p, r, { kick: .6 + s / 350 }); fx.ring(p, r * 2, [1, 1.1, 1.4], .35); D.shake = Math.max(D.shake, .45); audio.boom(r, 0); hit = 1; };
   P.onLand = (p, v) => { const r = Math.min(45, v * .22); boom(p, r, 2); };
   addEventListener('resize', size); size(); setTime(tod); ui(); const h = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+)/); if (h) go(+h[1], +h[2], '', 0); else { const s = SPOTS[0]; go(s[1], s[2], s[0], s[3]); } requestAnimationFrame(loop);
@@ -33,8 +34,26 @@ function setTime(h) {
   const d = THREE.MathUtils.smoothstep(y, -.04, .4), up = THREE.MathUtils.smoothstep(y, -.05, .06), n = U.uNight.value; sun.color.setRGB(1, .52 + .44 * d, .26 + .62 * d); sun.intensity = 4.6 * up * (.65 + .35 * d); if (up < .02) { sun.color.setRGB(.55, .68, 1); sun.intensity = .32; }
   hemi.color.setRGB(.42 + .1 * (1 - d) - n * .3, .56 - n * .4, .86 - n * .55); hemi.groundColor.setRGB(.40 - n * .30, .36 - n * .27, .31 - n * .21); hemi.intensity = 2.15 * (1 - n * .45); $('#time').value = tod; $('#timeL').textContent = `${String(Math.floor(tod)).padStart(2, '0')}:${String(Math.floor(tod % 1 * 60)).padStart(2, '0')}`;
 }
+/* ---------- 壊した建物の名前 ---------- */
+const TOWERS = [['東京タワー', 35.65858, 139.74543], ['エッフェル塔', 48.85826, 2.2945], ['東京スカイツリー', 35.71006, 139.8107]], done = new Set(), feed = [];
+function tower(style, x, z) { if (style !== 5) return null; const q = world.ll(x, z); return TOWERS.find(t => Math.hypot((t[1] - q[0]) * 111000, (t[2] - q[1]) * 90000) < 120)?.[0] || null; }
+function broke(B) {
+  const x = B.ox + B.cx, z = B.oz + B.cz, tw = tower(B.style, x, z); if (B.style === 5) { if (!tw || done.has(tw)) return false; } combo++; comboT = 2.5;
+  const p = tw ? { n: tw, strong: true } : world.poiIn(B.R, B.ox, B.oz, x, z, B.rad); if (p) { if (done.has(p.n)) return; done.add(p.n); if (done.size > 3000) done.clear(); log(p.strong ? p.n : `${p.n} の入る建物`, p.strong ? 2 : 1); }
+  else { const [a, b] = world.placeName(x, z); log(`${a || b || loc.name || '名もなき場所'} の建物`, 0); }
+}
+function log(n, lv) {
+  const now = performance.now(), o = feed.find(f => f.n === n); if (o) { o.c++; o.t = now; } else { feed.push({ n, lv, c: 1, t: now }); if (feed.length > 7) { let i = feed.findIndex(f => !f.lv); feed.splice(i < 0 ? 0 : i, 1); } } log.d = 1;
+}
+function drawFeed() {
+  const now = performance.now(); for (let i = feed.length - 1; i >= 0; i--) if (now - feed[i].t > (feed[i].lv ? 9000 : 5000)) { feed.splice(i, 1); log.d = 1; } if (!log.d) return; log.d = 0; const L = $('#log'); L.textContent = '';
+  for (const f of feed) { const e = document.createElement('li'); e.className = 'lv' + f.lv; e.textContent = f.n; const s = document.createElement('span'); s.textContent = f.c > 1 ? `${f.c}棟 破壊` : '破壊'; e.append(s); L.append(e); }
+}
+function target() { // 照準の先の建物名
+  const h = aim(900).h; let n = ''; if (h?.c) { const c = h.c, i = h.i, a = i * 16, x = c.meta[a + 4] + c.ox, z = c.meta[a + 5] + c.oz; n = tower(c.meta[a + 12], x, z) || world.poiIn(world.rings(c, i), c.ox, c.oz, x, z, c.meta[a + 6])?.n || ''; } $('#target').textContent = n;
+}
 async function go(lat, lon, name = '', yaw = 0) {
-  const tok = ++spawnTok; lat = clamp(lat, -84, 84); lon = ((lon + 540) % 360) - 180; loc = { lat, lon, name }; D.reset(); fx.reset(); for (const s of shots) s.m.removeFromParent(); shots.length = 0; for (const h of holes) h.m.removeFromParent(); holes.length = 0; world.reset(lat, lon); setTime(tod);
+  const tok = ++spawnTok; lat = clamp(lat, -84, 84); lon = ((lon + 540) % 360) - 180; loc = { lat, lon, name }; D.reset(); fx.reset(); for (const s of shots) s.m.removeFromParent(); shots.length = 0; for (const h of holes) h.m.removeFromParent(); holes.length = 0; world.reset(lat, lon); TR.reset(lat, lon); feed.length = 0; log.d = 1; done.clear(); alarm = 0; setTime(tod);
   U.uSnow.value = Math.max(-300, 5300 - Math.pow(Math.abs(lat) / 70, 1.7) * 5300) * (Math.abs(lat) < 25 ? 1 : .88); P.p.set(0, 0, 0); P.v.set(0, 0, 0); P.yaw = -yaw * Math.PI / 180; P.g.rotation.y = P.yaw; P.pitch = -.06; P.fly = false; loading = performance.now(); $('#load').classList.add('on'); $('#loadName').textContent = name || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
   history.replaceState(null, '', `#${lat.toFixed(5)},${lon.toFixed(5)}`); const wait = f => new Promise(r => { const t = setInterval(() => { if (tok !== spawnTok || f() || performance.now() - loading > 25000) { clearInterval(t); r(); } }, 80); });
   const ground = (z = 14) => [...world.tiles.values()].some(t => t.z >= z && t.mesh && t.x0 <= 0 && t.z0 <= 0 && t.x0 + t.size > 0 && t.z0 + t.size > 0); await wait(() => ground()); if (tok !== spawnTok) return; P.p.y = world.heightAt(0, 0) + 30;
@@ -66,6 +85,7 @@ function tick(dt, raw = dt) {
   k.f = key.KeyW || key.ArrowUp; k.b = key.KeyS || key.ArrowDown; k.l = key.KeyA || key.ArrowLeft; k.r = key.KeyD || key.ArrowRight; k.boost = key.ShiftLeft || key.ShiftRight; k.up = key.Space; k.down = key.KeyC || key.ControlLeft;
   if (play) { P.step(dt, k); k.jump = false; P.camera(cam, dt, D.shake); } else if (!loading) { orbit += dt * .05; P.pose(dt, {}, 0, 0); const h = P.p.y, r = 210, x = P.p.x + Math.cos(orbit) * r, z = P.p.z + Math.sin(orbit) * r; if (mode === 'menu') { cam.position.set(x, Math.max(world.heightAt(x, z) + 25, h + 125), z); cam.lookAt(P.p.x, h + 45, P.p.z); cam.fov = 58; cam.updateProjectionMatrix(); } } else { cam.position.set(P.p.x, P.p.y + 40, P.p.z); }
   world.eye = cam.position; cam.getWorldDirection(tmp); if (fr % 4 === 0) { const f = play ? P.v.clone().multiplyScalar(1.2) : new V3(); world.update(cam.position.clone().addScaledVector(f, 1), tmp.x, tmp.z); } world.flush();
+  if (!loading) { TR.step(dt, P.p, P.v, tmp); alarm = Math.max(0, alarm - dt * .035); audio.city(play ? TR.stat.near : 0, play ? TR.stat.crowd : 0, Math.max(0, cam.position.y - U.uGround.value), play ? alarm : 0, TR.left && loc.lat > 24 && loc.lon > 122, dt); }
   weapons(dt); D.step(dt); fx.step(dt, cam.position); D.shake = Math.max(0, D.shake - dt * 1.5); hit = Math.max(0, hit - dt * 2.5); audio.step(play ? P.v.length() : 0, P.fly, laser, D.shake);
   U.uGround.value = world.heightAt(cam.position.x, cam.position.z); const alt = Math.max(0, cam.position.y - U.uGround.value); U.uFog.value = 1 / 16000;
   // 影：カメラ前方を中心に、高度に応じて範囲を広げる
@@ -79,6 +99,7 @@ function tick(dt, raw = dt) {
 const fmt = n => n >= 1e8 ? (n / 1e8).toFixed(2) + '億' : n >= 1e4 ? (n / 1e4).toFixed(1) + '万' : Math.round(n).toLocaleString();
 function hud() {
   const s = D.score; $('#blds').textContent = s.blds.toLocaleString(); $('#tons').textContent = fmt(s.tons); if (loading) { $('#loadBar').style.transform = `scaleX(${Math.min(1, [...world.tiles.values()].filter(t => t.mesh).length / 45 + .05)})`; return; }
+  drawFeed(); if (mode === 'play') target();
   const [a, b] = world.placeName(P.p.x, P.p.z), q = world.ll(P.p.x, P.p.z); $('#place').textContent = a || loc.name || b || '名もなき場所'; $('#place2').textContent = b && b !== a ? b : ''; $('#ll').textContent = `${Math.abs(q[0]).toFixed(4)}°${q[0] < 0 ? 'S' : 'N'} ${Math.abs(q[1]).toFixed(4)}°${q[1] < 0 ? 'W' : 'E'}`; $('#alt').textContent = Math.max(0, Math.round(P.p.y - world.heightAt(P.p.x, P.p.z))); $('#spd').textContent = Math.round(P.v.length() * 3.6); $('#fly').classList.toggle('on', P.fly); $('#combo').textContent = combo > 2 ? `${combo} 連鎖` : ''; $('#combo').classList.toggle('on', combo > 2);
   if (Math.hypot(P.p.x, P.p.z) > 120000) { const y = P.p.y - world.heightAt(P.p.x, P.p.z), v = P.v.clone(), yw = P.yaw, pt = P.pitch; go(q[0], q[1]).then(() => { P.p.y += y; P.v.copy(v); P.yaw = yw; P.pitch = pt; P.fly = true; }); }
 }
@@ -106,4 +127,4 @@ function ui() {
   addEventListener('keyup', e => { key[e.code] = false; }); addEventListener('blur', () => { for (const q in key) key[q] = false; mouse.l = false; }); setW(0); setMode('menu');
 }
 boot().catch(e => { console.error(e); $('#load').classList.add('on'); $('#loadName').textContent = '起動できませんでした'; $('#loadSub').textContent = navigator.onLine ? 'WebGL2 に対応したブラウザ（Safari / Chrome の最新版）で開き直してください。' : 'インターネット接続を確認して、ページを再読み込みしてください。'; });
-window.__wb = { get P() { return P; }, get D() { return D; }, get world() { return world; }, get cam() { return cam; }, get R() { return R; }, get fx() { return fx; }, go, tick, setMode, setTime, setW, boom, mouse, key, aim, U, get loading() { return loading; } };
+window.__wb = { get P() { return P; }, get D() { return D; }, get world() { return world; }, get cam() { return cam; }, get R() { return R; }, get fx() { return fx; }, get TR() { return TR; }, audio, go, tick, setMode, setTime, setW, boom, mouse, key, aim, U, get loading() { return loading; } };

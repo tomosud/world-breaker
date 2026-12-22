@@ -135,12 +135,12 @@ class Falling {
 const ND = 2400;
 export class Destruction {
   constructor(w, fx, audio) {
-    this.w = w; this.fx = fx; this.audio = audio; this.q = []; this.fall = []; this.dirty = new Set(); this.check = new Set(); this.time = 0; this.shake = 0; this.score = { cells: 0, blds: 0, tons: 0, trees: 0 }; this.onBreak = () => { };
+    this.w = w; this.fx = fx; this.audio = audio; this.q = []; this.fall = []; this.dirty = new Set(); this.check = new Set(); this.time = 0; this.shake = 0; this.score = { cells: 0, blds: 0, tons: 0, trees: 0 }; this.onBreak = () => { }; this.onBlast = () => { }; this.onCrush = () => { }; this.onGas = () => { }; this.gas = [];
     const g = new THREE.BoxGeometry(1, 1, 1, 1, 1, 1).toNonIndexed(), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); p.setXYZ(i, x * (.7 + hash(x * 9, y * 9, z * 9) * .6), y * (.6 + hash(y * 9, z * 9, x * 9) * .7), z * (.7 + hash(z * 9, x * 9, y * 9) * .6)); } g.computeVertexNormals();
     this.im = new THREE.InstancedMesh(g, simple({}, 'float n=vn(vWP.xz*3.+vWP.y*2.); diffuseColor.rgb*=.65+.6*n;', 'debris'), ND); this.im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(ND * 3), 3); this.im.instanceMatrix.array.fill(0); this.im.frustumCulled = false; this.im.castShadow = this.im.receiveShadow = true; w.scene.add(this.im);
     this.dp = new Float32Array(ND * 3); this.dv = new Float32Array(ND * 3); this.da = new Float32Array(ND * 4); this.ds = new Float32Array(ND * 3); this.dw = new Float32Array(ND); this.dg = new Float32Array(ND); this.on = new Uint8Array(ND); this.head = 0; this.attract = []; this.m4 = new THREE.Matrix4(); this.qt = new THREE.Quaternion(); this.v1 = new THREE.Vector3(); this.v2 = new THREE.Vector3(); this.v3 = new THREE.Vector3();
   }
-  reset() { this.q.length = 0; for (const f of this.fall) f.end(); this.fall.length = 0; this.dirty.clear(); this.check.clear(); this.on.fill(0); this.im.instanceMatrix.array.fill(0); this.im.instanceMatrix.needsUpdate = true; this.attract.length = 0; }
+  reset() { this.q.length = this.gas.length = 0; for (const f of this.fall) f.end(); this.fall.length = 0; this.dirty.clear(); this.check.clear(); this.on.fill(0); this.im.instanceMatrix.array.fill(0); this.im.instanceMatrix.needsUpdate = true; this.attract.length = 0; }
   chunk(x, y, z, vx, vy, vz, s, c) {
     const i = this.head; this.head = (i + 1) % ND; const a = i * 3; this.dp[a] = x; this.dp[a + 1] = y; this.dp[a + 2] = z; this.dv[a] = vx; this.dv[a + 1] = vy; this.dv[a + 2] = vz; const r = Math.random; this.ds[a] = s * (.5 + r()); this.ds[a + 1] = s * (.25 + r() * .6); this.ds[a + 2] = s * (.5 + r() * .9);
     this.v1.set(r() - .5, r() - .5, r() - .5).normalize(); this.da.set([this.v1.x, this.v1.y, this.v1.z, r() * 6], i * 4); this.dw[i] = (r() - .5) * 9; this.dg[i] = this.w.heightAt(x + vx * .8, z + vz * .8); this.on[i] = 1; const k = .75 + r() * .4; this.im.instanceColor.array.set([Math.pow(c[0] / 255, 2.2) * k, Math.pow(c[1] / 255, 2.2) * k, Math.pow(c[2] / 255, 2.2) * k], a); this.im.instanceColor.needsUpdate = true;
@@ -148,7 +148,7 @@ export class Destruction {
   get(c, i) { let B = c.broken[i]; if (!B) { B = new Broken(this.w, c, i); c.broken[i] = B; this.w.broken.set(B.key, B); B.remesh(); if (c.mesh) this.w.hide(c, i); } B.used = this.time; return B; }
   blast(p, r, o = {}) { // 半径 r の爆発。距離に応じて波のように伝わる
     const L = this.w.near(p.x, p.z, r * 1.15 + 2); for (const [c, i] of L) { const m = c.meta, a = i * 16; if (p.y - r * 1.15 > m[a + 3] || p.y + r * 1.15 < m[a + 2]) continue; const d = Math.hypot(m[a + 4] + c.ox - p.x, m[a + 5] + c.oz - p.z) - m[a + 6]; this.q.push({ c, i, x: p.x, y: p.y, z: p.z, r, at: this.time + Math.max(0, d) / 260, k: o.kick ?? 1 }); }
-    if (r > 2.5) this.w.fellTrees(p.x, p.z, r * .9, (x, y, z) => { if (y < p.y - r || y > p.y + r) return; this.score.trees++; const a = Math.atan2(z - p.z, x - p.x), s = 12 + Math.random() * 14; for (let j = 0; j < 2; j++) this.chunk(x, y + 2 + j * 2, z, Math.cos(a) * s, 8 + Math.random() * 10, Math.sin(a) * s, 1.1, j ? [70, 104, 48] : [96, 74, 52]); });
+    this.onBlast(p, r); if (r > 2.5) this.w.fellTrees(p.x, p.z, r * .9, (x, y, z) => { if (y < p.y - r || y > p.y + r) return; this.score.trees++; const a = Math.atan2(z - p.z, x - p.x), s = 12 + Math.random() * 14; for (let j = 0; j < 2; j++) this.chunk(x, y + 2 + j * 2, z, Math.cos(a) * s, 8 + Math.random() * 10, Math.sin(a) * s, 1.1, j ? [70, 104, 48] : [96, 74, 52]); });
   }
   debris(B, gone, x, y, z, kick) {
     const nl = B.nl, n = gone.length / 2, lim = Math.min(n, 46), st = n / lim; let vol = 0; for (let i = 0; i < gone.length; i += 2) vol += gone[i].A * B.lh; this.score.cells += n; this.score.tons += vol * .35;
@@ -164,19 +164,21 @@ export class Destruction {
       if (s / n > .3) continue; const T = this.get(c, i), L = []; for (let q = 0; q < T.alive.length; q++) if (T.alive[q]) L.push(q); if (L.length) { this.fall.push(new Falling(T, L)); this.dirty.add(T); this.check.add(T); }
     }
   }
-  tally(B) { if (!B.counted && B.left < B.total * .35) { B.counted = true; if (B.style !== 4) { this.score.blds++; this.onBreak(B); } } }
+  tally(B) { if (!B.counted && B.left < B.total * .35) { B.counted = true; if (B.style !== 4 && this.onBreak(B) !== false) this.score.blds++; } }
   crushed(B, gone, f) {
     let y = 1e9, vol = 0; for (let i = 0; i < gone.length; i += 2) { y = Math.min(y, B.base + gone[i + 1] * B.lh); vol += gone[i].A * B.lh; } y = Math.max(B.gy, y - f.drop); const n = gone.length / 2; this.score.cells += n; this.score.tons += vol * .35;
     const lim = Math.min(26, n * 2); for (let q = 0; q < lim; q++) { const c = gone[Math.floor(Math.random() * n) * 2], a = Math.atan2(c.cz - B.cz, c.cx - B.cx) + (Math.random() - .5) * 1.4, s = 5 + Math.random() * Math.min(24, 8 + B.rad * .4); this.chunk(B.ox + c.cx, y + Math.random() * B.lh, B.oz + c.cz, Math.cos(a) * s, 3 + Math.random() * 9, Math.sin(a) * s, Math.min(4, B.S * (.25 + Math.random() * .35)), Math.random() < .5 ? B.C : [126, 120, 112]); }
     const pf = Math.min(12, 2 + n / 8); for (let q = 0; q < pf; q++) { const c = gone[Math.floor(Math.random() * n) * 2], a = Math.atan2(c.cz - B.cz, c.cx - B.cx), s = 5 + Math.random() * 14 + Math.min(10, B.rad * .2); this.fx.dust(B.ox + c.cx, y + 2, B.oz + c.cz, Math.min(26, B.S * 1.7 + 3 + B.rad * .12), B.C, Math.cos(a) * s, 1 + Math.random() * 4, Math.sin(a) * s); }
-    const d = Math.hypot(B.ox + B.cx - this.w.eye.x, B.oz + B.cz - this.w.eye.z); this.shake = Math.max(this.shake, Math.min(1, vol / 2500) * 60 / (60 + d)); this.audio.crush(Math.min(1, vol / 3000), d); this.tally(B);
+    const d = Math.hypot(B.ox + B.cx - this.w.eye.x, B.oz + B.cz - this.w.eye.z); this.shake = Math.max(this.shake, Math.min(1, vol / 2500) * 60 / (60 + d)); this.audio.crush(Math.min(1, vol / 3000), d); if (y < B.gy + 12) this.onCrush(B.ox + B.cx, B.gy, B.oz + B.cz, B.rad, vol); this.tally(B);
   }
   step(dt) {
     this.time += dt; const t0 = performance.now(); let n = 0;
     if (this.q.length) { this.q.sort((a, b) => a.at - b.at); while (this.q.length && this.q[0].at <= this.time && performance.now() - t0 < 6) {
       const q = this.q.shift(); let { c, i } = q; if (c.dead) { const k = this.w.bkey(c, i), b = this.w.broken.get(k); if (!b) continue; c = null; q.B = b; }
       if (c && !c.broken[i] && !this.touches(c, i, q)) continue; const B = q.B || this.get(c, i); if (!B.left) continue; const out = []; if (!B.hit(q.x - B.ox, q.y, q.z - B.oz, q.r, out)) continue; this.dirty.add(B); this.check.add(B); this.debris(B, out, q.x, q.y, q.z, q.k);
+      if (!B.gas && B.style < 4 && this.gas.length < 3) { B.gas = 1; if (Math.random() < .035) { const j = Math.floor(Math.random() * out.length / 2) * 2, c = out[j]; this.gas.push({ t: .5 + Math.random() * 1.4, B, x: B.ox + c.cx, y: B.base + (out[j + 1] + .5) * B.lh, z: B.oz + c.cz, r: Math.min(26, 9 + B.S * 1.3) }); } } // まれに屋内で誘爆
     } }
+    this.gas = this.gas.filter(g => { if ((g.t -= dt) > 0) return true; this.onGas(g, g.r); return false; });
     for (const B of this.check) { if (performance.now() - t0 > 8 && n) break; n++; this.check.delete(B); this.above(B); if (!B.left) continue; for (const L of B.unsupported()) { if (L.length < 4) { const g = []; for (const q of L) { B.alive[q] = 0; g.push(B.list[q / B.nl | 0], q % B.nl); } B.left -= L.length; B.dirty = true; this.debris(B, g, B.ox + B.cx, B.y1 + 20, B.oz + B.cz, .25); } else { this.fall.push(new Falling(B, L)); if (L.length > 60) this.audio.groan(Math.hypot(B.ox + B.cx - this.w.eye.x, B.oz + B.cz - this.w.eye.z)); } this.dirty.add(B); } }
     this.fall = this.fall.filter(f => { if (f.step(Math.min(dt, .05), this)) { if (f.B.dirty) this.dirty.add(f.B); return true; } f.end(); this.dirty.add(f.B); this.check.add(f.B); return false; });
     for (const B of this.dirty) { if (performance.now() - t0 > 13) break; this.dirty.delete(B); if (B.dirty) B.remesh(); }

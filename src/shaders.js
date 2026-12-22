@@ -29,7 +29,7 @@ vec3 atmos(vec3 c,vec3 w){
 const FLASH = `uniform vec4 uFlashP[4]; uniform vec3 uFlashC[4];
 vec3 flash(vec3 w,vec3 n){ vec3 s=vec3(0.); for(int i=0;i<4;i++){ vec3 l=uFlashP[i].xyz-w; float d=length(l),r=uFlashP[i].w; s+=uFlashC[i]*(max(dot(n,l/max(d,.01)),0.)*.8+.2)/(1.+d*d/(r*r)); } return s; }`;
 
-export function patch(mat, { vHead = '', vMain = '', head = '', body = '', key = '' }) {
+export function patch(mat, { vHead = '', vMain = '', vPos = '', head = '', body = '', key = '' }) {
   mat.onBeforeCompile = s => {
     Object.assign(s.uniforms, U, mat.userData.uniforms || {});
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vWP; varying vec3 vWN;\n${vHead}`)
@@ -38,6 +38,7 @@ export function patch(mat, { vHead = '', vMain = '', head = '', body = '', key =
         wq=instanceMatrix*wq; wn=mat3(instanceMatrix)*wn;
         #endif
         vWP=(modelMatrix*wq).xyz; vWN=mat3(modelMatrix)*wn; ${vMain}\n#include <shadowmap_vertex>`);
+    if (vPos) s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n${vPos}`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${COMMON}\n${FLASH}\nvarying vec3 vWP; varying vec3 vWN;\n${head}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\nvec3 N=normalize(vWN), V=normalize(cameraPosition-vWP);\n${body}`)
       .replace('vec3 outgoingLight =', `totalEmissiveRadiance+=diffuseColor.rgb*flash(vWP,N);\nvec3 outgoingLight =`)

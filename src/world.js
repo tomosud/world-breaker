@@ -5,6 +5,7 @@ import { hash, inPoly } from './meshbuf.js';
 export const C = 40075016.686, N = 48, M = N + 1;
 export const toM = (lat, lon) => [lon / 360 + .5, .5 - Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) / (2 * Math.PI)];
 export const toLL = (x, y) => [Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180 / Math.PI, (((x % 1) + 1) % 1) * 360 - 180];
+const STRONG = /attraction|museum|castle|stadium|theatre|cinema|town_hall|railway|station|hospital|university|college|school|kindergarten|lodging|hotel|office|company|government|embassy|library|place_of_worship|monument|art_gallery|police|fire_station|courthouse|community_centre|zoo|aquarium|tower|department_store|mall|supermarket|post$|post_office|prison|nursing_home/;
 const tkey = (z, x, y) => (y * 2 ** z + x) * 32 + z;
 
 /* ---------- ワーカープール ---------- */
@@ -105,7 +106,7 @@ export class World {
     try { r = await this.pool.call(w, { op: 'cell', x: ((x % 65536) + 65536) % 65536, y, k: this.k, level }); } catch (e) { console.warn('cell', x, y, e.message); setTimeout(() => { if (old) old.up = false; else if (this.cells.get(key) === c) this.cells.delete(key); }, 4000); return; }
     if (ep !== this.epoch) return;
     this.install.push(() => {
-      if (ep !== this.epoch) return; c.busy = false; c.meta = r.meta; c.n = r.meta.length / 16; c.ri = r.ri; c.pts = r.pts; c.ox = (x / 65536 - this.ox) * this.k; c.oz = (y / 65536 - this.oy) * this.k; c.broken = new Array(c.n); c.used = this.frame; c.maxR = 0; c.top = -1e9; c.tk = (y >> 2) * 16384 + (x >> 2);
+      if (ep !== this.epoch) return; c.busy = false; c.meta = r.meta; c.n = r.meta.length / 16; c.ri = r.ri; c.pts = r.pts; c.pois = r.pois; c.ox = (x / 65536 - this.ox) * this.k; c.oz = (y / 65536 - this.oy) * this.k; c.broken = new Array(c.n); c.used = this.frame; c.maxR = 0; c.top = -1e9; c.tk = (y >> 2) * 16384 + (x >> 2);
       for (let i = 0; i < c.n; i++) { c.maxR = Math.max(c.maxR, c.meta[i * 16 + 6]); c.top = Math.max(c.top, c.meta[i * 16 + 3]); }
       if (r.geo.idx.length) {
         c.mesh = new THREE.Mesh(buildGeo(r.geo), buildingMat); c.mesh.position.set(c.ox, 0, c.oz); c.mesh.castShadow = c.mesh.receiveShadow = true; c.mesh.updateMatrixWorld(); c.mesh.matrixAutoUpdate = false; this.group.add(c.mesh);
@@ -162,6 +163,14 @@ export class World {
   }
   fellTrees(x, z, r, cb) {
     const m4 = new THREE.Matrix4(), s = this.k / 65536; for (const c of this.cells.values()) if (c.trees && x > c.ox - r && x < c.ox + s + r && z > c.oz - r && z < c.oz + s + r) for (const im of c.trees) { const a = im.instanceMatrix.array; let ch = 0; for (let i = 0; i < im.count; i++) { const q = i * 16; if (!a[q + 5]) continue; const dx = a[q + 12] + c.ox - x, dz = a[q + 14] + c.oz - z; if (dx * dx + dz * dz < r * r) { cb(a[q + 12] + c.ox, a[q + 13], a[q + 14] + c.oz); a.fill(0, q, q + 12); a[q + 5] = 0; ch = 1; } } if (ch) im.instanceMatrix.needsUpdate = true; }
+  }
+  poiIn(R, ox, oz, cx, cz, rad) { // 建物の輪郭の内側にある施設から代表名を選ぶ
+    let best = null, bs = 1e9; const s = this.k / 65536;
+    for (const c of this.cells.values()) {
+      if (!c.pois?.length || cx + rad < c.ox || cx - rad > c.ox + s || cz + rad < c.oz || cz - rad > c.oz + s) continue;
+      for (const p of c.pois) { const x = p.x + c.ox - ox, z = p.z + c.oz - oz; if (!inPoly(R, x, z)) continue; const strong = STRONG.test(p.c) || STRONG.test(p.s), q = (strong ? 0 : 1000) + Math.min(900, p.r); if (q < bs) { bs = q; best = { n: p.n, strong }; } }
+    }
+    return best;
   }
   placeName(x, z) {
     const mx = this.ox + x / this.k, my = this.oy + z / this.k; let a = null, da = 1e9, b = null, db = 1e9;
