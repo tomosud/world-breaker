@@ -14,7 +14,7 @@
 <canvas id="c"></canvas>
 
 <div id="hud">
-  <div class="tl"><div id="place"></div><div id="place2"></div><div id="ll"></div></div>
+  <div class="tl"><div id="place"></div><div id="place2"></div><div id="ll"></div><div id="clock"></div></div>
   <div class="tr"><div><b id="blds">0</b><span>棟 破壊</span></div><div class="yen"><span>被害総額</span><b id="yen">0</b><span>円</span></div><div id="gain"></div></div>
   <ul id="log" aria-live="off"></ul>
   <div id="cross"></div><div id="target"></div><div id="combo"></div>
@@ -32,6 +32,7 @@
   <div id="spots"></div>
   <div class="set">
     <label>時刻 <output id="timeL"></output><input id="time" type="range" min="0" max="24" step="0.1"></label>
+    <label>時間の流れ <select id="flow"><option value="off">止める</option><option value="slow">ゆっくり</option><option value="mid">ふつう</option><option value="fast">はやい</option></select></label><span></span>
     <label>画質 <select id="qual"><option value="auto">自動</option><option value="low">軽い</option><option value="high">きれい</option></select></label>
     <button id="mute">音 オン</button>
   </div>

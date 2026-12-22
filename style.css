@@ -57,7 +57,7 @@ kbd{font:inherit;opacity:.7;margin-right:7px}
 #menu,#map,footer{z-index:2}
 footer{position:fixed;right:12px;bottom:6px;font-size:11px;color:#dfe5ea;text-shadow:0 1px 2px #000}footer a{color:inherit}
 @media (max-width:760px){#wpn{left:12px;right:12px;bottom:80px;flex-wrap:wrap}[data-mode=menu] #load.on{padding-left:24px}#menu{background:rgba(14,22,33,.9)}}
-#log{position:absolute;left:26px;top:122px;list-style:none;padding:0;display:grid;gap:3px;max-width:min(440px,60vw)}
+#log{position:absolute;left:26px;top:146px;list-style:none;padding:0;display:grid;gap:3px;max-width:min(440px,60vw)}
 #log li{font-size:14px;animation:in .25s ease-out}#log li span{margin-left:9px;font-size:12px;color:#ffc9a6}
 #log .lv1{font-weight:600}#log .lv2{font-size:19px;font-weight:800;color:#ffe3c8}
 #target{left:0;right:0;top:calc(50% + 22px);text-align:center;font-size:14px;font-weight:600}
@@ -66,3 +66,4 @@ footer{position:fixed;right:12px;bottom:6px;font-size:11px;color:#dfe5ea;text-sh
 .tr .yen b{font-size:32px;margin-left:8px}
 #gain{font-size:17px;font-weight:700;color:#ffc9a6;opacity:0;transition:opacity .3s;font-variant-numeric:tabular-nums}#gain.on{opacity:1}
 #log li span{white-space:nowrap}
+#clock{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
