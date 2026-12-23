@@ -53,14 +53,20 @@ export const buildingMat = patch(new THREE.MeshLambertMaterial(), {
   head: `varying vec3 vC; varying vec4 vI; varying vec2 vU;
   float bx(float x,float a,float b,float w){ return smoothstep(a-w,a+w,x)*(1.-smoothstep(b-w,b+w,x)); }`,
   body: `
-  vec3 base=pow(vC,vec3(2.2)); float sty=vI.x, seed=vI.y/255.; vec3 emi=vec3(0.);
+  vec3 base=pow(vC,vec3(2.2)); float sty=floor(vI.x+.5), seed=floor(vI.y+.5)/255.; vec3 emi=vec3(0.);
   if(vI.z<.5){
+    if(sty>5.5){
+      float n=vn(vU*vec2(.5,.22)+seed*40.)*.6+vn(vU*3.1)*.4, fa=1.-smoothstep(.25,.9,max(fwidth(vU.x),fwidth(vU.y)));
+      if(sty>7.5&&sty<8.5){ vec2 b=vec2(vU.x/2.1,vU.y/1.15); b.x+=.5*mod(floor(b.y),2.); vec2 f=fract(b), w=fwidth(b)*.7+.03; float j=bx(f.x,.02,.98,w.x)*bx(f.y,.03,.97,w.y); base*=mix(.94,(.80+.34*h12(floor(b)))*mix(.55,1.,j),fa); base*=.72+.45*n; }
+      else if(sty>6.5&&sty<7.5){ vec2 b=vec2(vU.x/2.2,vU.y/3.1), f=fract(b), w=fwidth(b)*.6+.004; float post=1.-bx(f.x,.09,.91,w.x), beam=1.-bx(f.y,.0,.9,w.y), k=max(post,beam), sl=step(.55,h12(vec2(floor(b.x),seed*9.))); vec3 pan=mix(vec3(.74,.70,.60),base*.42,sl); base=mix(mix(pan,base,.4),mix(pan*(.85+.15*n),base,k),fa)*(.8+.25*n); emi+=(1.-k)*(1.-sl)*vec3(1.,.6,.28)*uNight*.32*step(.7,h12(vec2(floor(b.x/3.),seed*31.)))*step(0.,vU.y)*step(vU.y,4.); }
+      else { base*=.80+.3*n; if(sty>8.5){ vec2 b=vec2(vU.x/5.2,(vU.y-1.6)/7.), f=fract(b), w=fwidth(b)*.7+.01; float hw=.13, ar=bx(f.x,.5-hw,.5+hw,w.x)*bx(f.y,.12,.66,w.y), rd=1.-smoothstep(hw,hw+w.x*1.5,length(vec2(f.x-.5,max(0.,(f.y-.6))*1.35))); float o=max(ar,rd*step(.6,f.y))*step(0.,b.y); o=mix(o,.18,1.-fa); base=mix(base,vec3(.03,.035,.045),o*.9); emi+=o*vec3(1.,.66,.34)*uNight*.38*(.35+.65*h12(vec2(floor(vU.x/21.),seed*13.))); } emi+=base*vec3(1.,.66,.36)*uNight*.16*smoothstep(26.,0.,vU.y); }
+    }
     if(sty<3.5){
       float fh=sty>1.5&&sty<2.5?3.9:3.3, bw=sty<.5?mix(2.3,3.6,seed):sty<1.5?mix(3.,6.,seed):sty<2.5?1.7:6.;
       vec2 p=vec2(vU.x/bw,vU.y/fh), id=floor(p), f=fract(p), fw=max(fwidth(p),1e-4);
       vec4 q=sty<.5?vec4(.2,.8,.28,.8):sty<1.5?vec4(.04,.96,.3,.84):sty<2.5?vec4(.035,.965,.05,.95):vec4(.12,.88,.55,.82);
       if(id.y<.5&&sty<2.5) q=vec4(.06,.94,.08,.86);
-      float fade=smoothstep(.35,1.1,max(fw.x,fw.y));
+      float fade=smoothstep(.22,.75,max(fw.x,fw.y));
       float w=bx(f.x,q.x,q.y,fw.x*.6)*bx(f.y,q.z,q.w,fw.y*.6); w=mix(w,(q.y-q.x)*(q.w-q.z),fade); w*=step(0.,vU.y);
       float r1=h12(id+seed*91.7), r2=h12(id.yx+seed*37.1);
       float dirt=vn(vec2(vU.x*.35,vU.y*.09)+seed*50.); base*=.86+.2*dirt; 
@@ -72,17 +78,23 @@ export const buildingMat = patch(new THREE.MeshLambertMaterial(), {
       vec3 glass=mix(vec3(.018,.026,.034)+base*.05,vec3(.30,.28,.25),curtain*.5);
       emi+=w*rc*fr*.8*(1.-curtain*.5); emi+=w*vec3(1.,.86,.62)*pow(max(dot(R,uSun),0.),900.)*14.*smoothstep(-.02,.06,uSun.y);
       base=mix(base,glass,w*.94);
-      float lit=mix(step(1.-mix(.14,.36,seed),r2),mix(.10,.26,seed),fade); if(id.y<.5) lit=max(lit,.75);
-      vec3 lc=mix(vec3(1.,.62,.28),vec3(.82,.92,1.),step(.72,h12(id*.5+seed))*.7);
-      emi+=w*lit*lc*uNight*(.3+r1*.75)*(sty>2.5?.5:1.);
+      // 夜の灯り：1 窓ずつの乱数ではなく「棟→階→部屋の並び」の順に決め、遠くでは大きなむらだけを残す
+      float occ=h12(vec2(seed*213.7,sty+4.)), off=step(.5,sty), run=mix(2.,5.,off)+floor(h12(vec2(seed*57.,id.y))*3.);
+      vec2 grp=vec2(floor((id.x+floor(h12(vec2(id.y,seed*71.))*7.))/run),id.y);
+      float pr=mix(.03,mix(.30,.33,off),occ*occ)*(1.+.7*(vn(vec2(grp.x*run*bw/26.,id.y*fh/17.)+seed*31.)-.5)), flr=step(.94,h12(vec2(id.y*1.7,seed*131.)))*off*step(.35,occ);
+      float g=step(1.-pr*mix(.9,1.25,off),h12(grp+seed*37.1)), one=step(1.-pr*.10,r2); float near=max(max(g*step(.04,r1),one),flr);
+      float far=pr*.95+flr*.4*(1.-smoothstep(.5,1.4,fw.y)); float lit=mix(near,far,fade); if(id.y<.5) lit=max(lit,.5*step(.3,occ)+.12);
+      float tone=h12(vec2(seed*17.3,9.)); vec3 lc=mix(vec3(1.,.60,.29),vec3(.86,.90,.92),clamp((off>.5?tone*tone*.95:tone*.25)+(h12(grp+5.)-.5)*.22,0.,1.));
+      float hb=h12(grp+11.), inn=mix(.38+.75*f.y*f.y+.22*vn(vec2(p.x*3.,p.y*2.)+seed*9.),.72,fade), lev=mix(.10+.40*hb*hb,.21,fade); emi+=w*lit*lc*uNight*lev*inn*(sty>2.5?.45:.9);
     }
-    if(sty>4.5){ vec2 p=vec2(vU.x/3.4,vU.y/3.5), f=fract(p), w=fwidth(p)*.7+.085; float dg=min(abs(f.x-f.y),abs(f.x+f.y-1.)); if(dg>w.x*.8&&min(f.y,1.-f.y)>w.y*.6&&min(f.x,1.-f.x)>w.x*.6) discard; emi+=base*vec3(1.,.62,.3)*uNight*.4; }
+    if(sty>4.5&&sty<5.5){ vec2 p=vec2(vU.x/3.4,vU.y/3.5), f=fract(p), w=fwidth(p)*.7+.085; float dg=min(abs(f.x-f.y),abs(f.x+f.y-1.)); if(dg>w.x*.8&&min(f.y,1.-f.y)>w.y*.6&&min(f.x,1.-f.x)>w.x*.6) discard; emi+=base*vec3(1.,.62,.3)*uNight*.4; }
     base*=mix(.62,1.,smoothstep(-1.,9.,vU.y));
   } else if(vI.z<1.5){
-    if(sty>4.5){ vec2 f=fract(vU/2.4); if(min(f.x,f.y)>.2) discard; }
+    if(sty>4.5&&sty<5.5){ vec2 f=fract(vU/2.4); if(min(f.x,f.y)>.2) discard; }
     if(vI.y>253.5){ float s=fract(vU.y*2.6), fd=smoothstep(.3,1.,fwidth(vU.y*2.6)); base*=mix(.78+.3*s,.93,fd); }
     base*=.82+.3*vn(vWP.xz*.6)*vn(vWP.xz*.11+9.)+.08;
-  } else if(sty>4.5){ vec2 f=fract(vU/2.); if(min(f.x,f.y)>.22) discard; base*=.6; } else {
+  } else if(sty>7.5&&sty<8.5){ float n=vn(vU*.8)*.6+vn(vU*3.7)*.4; base*=(.42+.55*n)*mix(.8,1.,step(.06,fract(vU.y/1.4)));
+  } else if(sty>4.5&&sty<5.5){ vec2 f=fract(vU/2.); if(min(f.x,f.y)>.22) discard; base*=.6; } else {
     float fl=fract(vU.y/3.3), sl=1.-bx(fl,.09,.95,.02); float n=vn(vU*1.7)*.6+vn(vU*6.)*.4;
     vec3 rm=mix(vec3(.10,.085,.07),vec3(.24,.21,.18),h12(floor(vec2(vU.x/3.6,vU.y/3.3))+seed*9.));
     base=abs(N.y)>.5?vec3(.26,.25,.235)*(.6+.7*n):mix(rm*(.5+.6*n),vec3(.40,.38,.35)*(.6+.5*n),sl);

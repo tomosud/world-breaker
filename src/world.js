@@ -14,7 +14,7 @@ export class Pool {
     this.id = 0; this.cb = new Map();
     this.w = Array.from({ length: n }, () => {
       const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); w.busy = 0; w.postMessage({ op: 'init', tiles });
-      w.onmessage = ({ data }) => { w.busy--; const c = this.cb.get(data.id); this.cb.delete(data.id); data.err ? c[1](new Error(data.err)) : c[0](data.r); }; w.onerror = e => console.error('worker', e.message, e.lineno); return w;
+      w.onmessage = ({ data }) => { if (data.forms) { this.onForms?.(...data.forms); return; } w.busy--; const c = this.cb.get(data.id); this.cb.delete(data.id); data.err ? c[1](new Error(data.err)) : c[0](data.r); }; w.onerror = e => console.error('worker', e.message, e.lineno); return w;
     });
   }
   pick(z, x, y) { const d = Math.max(0, z - 14); return this.w[((x >> d) + (y >> d)) % this.w.length]; }
@@ -30,6 +30,19 @@ const gIdx = (() => {
 export function buildGeo(g) {
   const b = new THREE.BufferGeometry(), A = (n, a, s, nm) => b.setAttribute(n, new THREE.BufferAttribute(a, s, nm));
   A('position', g.pos, 3); A('normal', g.nor, 4, true); A('aCol', g.col, 4, true); A('aInfo', g.info, 4); A('aUv', g.uv, 2); b.setIndex(new THREE.BufferAttribute(g.idx, 1)); return b;
+}
+
+/* ---------- 箱ではない建物の表面。三角形から「真上から見た高さ」の格子を作り、足場・当たり判定・破壊で共用する ---------- */
+export class Skin {
+  constructor(c, i) {
+    const g = c.mesh.geometry, m = c.meta, I = g.index.array, a = m[i * 16 + 7], n = m[i * 16 + 8], P = g.attributes.position.array; this.g = g; let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (let q = a; q < a + n; q++) { const v = I[q] * 3; x0 = Math.min(x0, P[v]); x1 = Math.max(x1, P[v]); z0 = Math.min(z0, P[v + 2]); z1 = Math.max(z1, P[v + 2]); }
+    const N = this.N = 44, e = this.e = Math.max(x1 - x0, z1 - z0, 1) / (N - 1), H = this.H = new Float32Array(N * N).fill(-1e9); this.x0 = x0; this.z0 = z0; this.idx = I.slice(a, a + n);
+    for (let q = 0; q < n; q += 3) {
+      const [A, B, C] = [this.idx[q] * 3, this.idx[q + 1] * 3, this.idx[q + 2] * 3], ax = (P[A] - x0) / e, az = (P[A + 2] - z0) / e, bx = (P[B] - x0) / e, bz = (P[B + 2] - z0) / e, cx = (P[C] - x0) / e, cz = (P[C + 2] - z0) / e, D = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz); if (Math.abs(D) < 1e-6) continue;
+      for (let j = Math.max(0, Math.ceil(Math.min(az, bz, cz) - .5)), j1 = Math.min(N - 1, Math.floor(Math.max(az, bz, cz) + .5)); j <= j1; j++) for (let k = Math.max(0, Math.ceil(Math.min(ax, bx, cx) - .5)), k1 = Math.min(N - 1, Math.floor(Math.max(ax, bx, cx) + .5)); k <= k1; k++) { const u = ((bz - cz) * (k - cx) + (cx - bx) * (j - cz)) / D, v = ((cz - az) * (k - cx) + (ax - cx) * (j - cz)) / D, w = 1 - u - v; if (u < -.02 || v < -.02 || w < -.02) continue; const y = u * P[A + 1] + v * P[B + 1] + w * P[C + 1]; if (y > H[j * N + k]) H[j * N + k] = y; }
+    }
+  }
+  at(x, z) { const N = this.N, u = Math.max(0, Math.min(N - 1.001, (x - this.x0) / this.e)), v = Math.max(0, Math.min(N - 1.001, (z - this.z0) / this.e)), i = u | 0, j = v | 0, f = u - i, g = v - j, H = this.H, p = j * N + i; let s = 0, w = 0; for (const [q, k] of [[p, (1 - f) * (1 - g)], [p + 1, f * (1 - g)], [p + N, (1 - f) * g], [p + N + 1, f * g]]) if (H[q] > -1e8) { s += H[q] * k; w += k; } return w > 1e-3 ? s / w : -1e9; }
 }
 
 /* ---------- 木 ---------- */
@@ -48,7 +61,7 @@ const treeG = [treeGeo(0), treeGeo(1)], treeMat = simple({ vertexColors: true },
 
 export class World {
   constructor(scene, pool) {
-    this.scene = scene; this.pool = pool; this.epoch = 0; this.tiles = new Map(); this.cells = new Map(); this.broken = new Map(); this.places = new Map(); this.install = []; this.craters = []; this.cgrid = new Map(); this.dm = 0;
+    this.scene = scene; this.pool = pool; this.formed = new Set(); pool.onForms = (x, y, ch) => { const tk = y * 16384 + x; this.formed.add(tk); for (const c of this.cells.values()) if (c.tk === tk && ch.includes((c.x & 3) + 4 * (c.y & 3)) && !c.tg) c.stale = true; }; this.epoch = 0; this.tiles = new Map(); this.cells = new Map(); this.broken = new Map(); this.places = new Map(); this.install = []; this.craters = []; this.cgrid = new Map(); this.dm = 0;
     this.quality = 1; this.group = new THREE.Group(); scene.add(this.group); this.ox = .5; this.oy = .5; this.k = C; this.frame = 0;
   }
   reset(lat, lon) {
@@ -82,7 +95,7 @@ export class World {
     for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
       const x = gx + i, y = gy + j, wx = (x + .5) / 65536, wz = (y + .5) / 65536, X = (wx - this.ox) * k - cam.x, Z = (wz - this.oy) * k - cam.z, d = Math.hypot(X, Z) - s * .5; if (d > R1 || y < 0 || y > 65535) continue;
       const lv = d < R0 && alt < 1800 ? 1 : 0, key = y * 65536 + x, c = this.cells.get(key); if (c) { c.used = now; c.d = d; }
-      if (!c || (c.level < lv && !c.up)) { const f = (X * dirX + Z * dirZ) / (Math.hypot(X, Z) + 1); want.push({ cell: 1, x, y, key, level: lv, old: c, d: Math.max(0, d) * (1.25 - f * .35) + (c ? 250 : 60) }); }
+      if (!c || ((c.level < lv || (c.stale && !c.busy)) && !c.up)) { const f = (X * dirX + Z * dirZ) / (Math.hypot(X, Z) + 1); want.push({ cell: 1, x, y, key, level: c ? Math.max(lv, c.level) : lv, old: c, d: Math.max(0, d) * (1.25 - f * .35) + (c ? c.stale ? 40 : 250 : 60) }); }
     }
     for (const [key, c] of this.cells) { if (now - c.used > 200 && !c.up) { if (c.busy) continue; this.freeCell(c); this.cells.delete(key); } else if (c.trees) for (const t of c.trees) t.visible = c.d < 900 * this.quality && alt < 900; if (c.mesh) c.mesh.visible = c.d < R1 + 400; }
     want.sort((a, b) => a.d - b.d); this.pending = want.length;
@@ -103,12 +116,12 @@ export class World {
       t.mesh.position.set(t.x0, 0, t.z0); t.mesh.receiveShadow = true; t.mesh.visible = false; t.mesh.updateMatrixWorld(); t.mesh.matrixAutoUpdate = false; this.group.add(t.mesh); if (this.craters.length) this.patch(t, this.craters); for (const p of r.places) this.places.set(p.n + p.c, p); if (this.places.size > 6000) this.places.clear();
     });
   }
-  async reqCell(w, { x, y, key, level, old }) {
+  async reqCell(w, { x, y, key, level, old, d }) {
     const c = { x, y, level, busy: true, used: this.frame, d: 0, n: 0 }, ep = this.epoch; if (old) old.up = true; else this.cells.set(key, c); let r;
-    try { r = await this.pool.call(w, { op: 'cell', x: ((x % 65536) + 65536) % 65536, y, k: this.k, level }); } catch (e) { console.warn('cell', x, y, e.message); setTimeout(() => { if (old) old.up = false; else if (this.cells.get(key) === c) this.cells.delete(key); }, 4000); return; }
+    try { r = await this.pool.call(w, { op: 'cell', x: ((x % 65536) + 65536) % 65536, y, k: this.k, level, d }); } catch (e) { console.warn('cell', x, y, e.message); setTimeout(() => { if (old) old.up = false; else if (this.cells.get(key) === c) this.cells.delete(key); }, 4000); return; }
     if (ep !== this.epoch) return;
     this.install.push(() => {
-      if (ep !== this.epoch) return; c.busy = false; c.meta = r.meta; c.n = r.meta.length / 16; c.ri = r.ri; c.pts = r.pts; c.pois = r.pois; c.ox = (x / 65536 - this.ox) * this.k; c.oz = (y / 65536 - this.oy) * this.k; c.broken = new Array(c.n); c.used = this.frame; c.maxR = 0; c.top = -1e9; c.tk = (y >> 2) * 16384 + (x >> 2);
+      if (ep !== this.epoch) return; c.busy = false; c.meta = r.meta; c.n = r.meta.length / 16; c.ri = r.ri; c.pts = r.pts; c.pois = r.pois; c.tg = r.tg; c.skins = []; c.ox = (x / 65536 - this.ox) * this.k; c.oz = (y / 65536 - this.oy) * this.k; c.broken = new Array(c.n); c.used = this.frame; c.maxR = 0; c.top = -1e9; c.tk = (y >> 2) * 16384 + (x >> 2); c.stale = !r.tg && this.formed.has(c.tk);
       for (let i = 0; i < c.n; i++) { c.maxR = Math.max(c.maxR, c.meta[i * 16 + 6]); c.top = Math.max(c.top, c.meta[i * 16 + 3]); }
       if (r.geo.idx.length) {
         c.mesh = new THREE.Mesh(buildGeo(r.geo), buildingMat); c.mesh.position.set(c.ox, 0, c.oz); c.mesh.castShadow = c.mesh.receiveShadow = true; c.mesh.updateMatrixWorld(); c.mesh.matrixAutoUpdate = false; this.group.add(c.mesh);
@@ -124,6 +137,12 @@ export class World {
       }
       if (old) { this.freeCell(old); } this.cells.set(key, c);
     });
+  }
+  skin(c, i) { return c.meta[i * 16 + 13] > 255 && c.mesh ? c.skins[i] ||= new Skin(c, i) : null; }
+  topOf(c, i, x, z) { const s = this.skin(c, i); return s ? s.at(x, z) : c.meta[i * 16 + 3]; }
+  rayB(c, i, x, y, z, d, T) { // まだ壊れていない建物へのレイ
+    const m = c.meta, a = i * 16, y0 = m[a + 2], y1 = m[a + 3], R = this.rings(c, i), h = this.rayPrism(R, y0, y1, x, y, z, d, T), s = h < T && this.skin(c, i); if (!s) return h;
+    const st = Math.max(.35, s.e * .6), end = Math.min(T, h + m[a + 6] * 2 + (y1 - y0)); for (let t = h + .02; t < end; t += st) { const X = x + d.x * t, Y = y + d.y * t, Z = z + d.z * t; if (Y < y0 || Y > y1 + st) return T; if (Y <= s.at(X, Z) && inPoly(R, X, Z)) return Math.max(h, t - st * .5); } return T;
   }
   bkey(c, i) { return c.tk * 8388608 + c.meta[i * 16]; }
   hide(c, i) { const ix = c.mesh.geometry.index, a = c.meta[i * 16 + 7], n = c.meta[i * 16 + 8]; ix.array.fill(0, a, a + n); ix.addUpdateRange(a, n); ix.needsUpdate = true; }
@@ -180,7 +199,7 @@ export class World {
     }
     return 0;
   }
-  solidAt(x, y, z) { for (const [c, i] of this.near(x, z, 0)) { const a = i * 16, m = c.meta; if (y < m[a + 2] || y > m[a + 3]) continue; const b = c.broken[i]; if (b ? b.solid(x - c.ox, y, z - c.oz) : inPoly(this.rings(c, i), x - c.ox, z - c.oz)) return true; } return false; }
+  solidAt(x, y, z) { for (const [c, i] of this.near(x, z, 0)) { const a = i * 16, m = c.meta; if (y < m[a + 2] || y > m[a + 3]) continue; const b = c.broken[i]; if (b ? b.solid(x - c.ox, y, z - c.oz) : inPoly(this.rings(c, i), x - c.ox, z - c.oz) && y <= this.topOf(c, i, x - c.ox, z - c.oz)) return true; } return false; }
   *cellsIn(x, z, r) { const s = this.k / 65536; for (const c of this.cells.values()) { if (!c.n) continue; const m = c.maxR + r; if (x > c.ox - m && x < c.ox + s + m && z > c.oz - m && z < c.oz + s + m) yield c; } }
   near(x, z, r) { const o = []; for (const c of this.cellsIn(x, z, r)) { const m = c.meta, X = x - c.ox, Z = z - c.oz; for (let i = 0; i < c.n; i++) { const a = i * 16, dx = m[a + 4] - X, dz = m[a + 5] - Z, q = m[a + 6] + r; if (dx * dx + dz * dz < q * q) o.push([c, i]); } } return o; }
 
@@ -192,7 +211,7 @@ export class World {
       for (let i = 0; i < c.n; i++) {
         const a = i * 16, qx = m[a + 4] - X, qz = m[a + 5] - Z, r = m[a + 6], t = dh > 1e-9 ? Math.max(0, Math.min(T, (qx * d.x + qz * d.z) / dh)) : 0, fx = qx - d.x * t, fz = qz - d.z * t; if (fx * fx + fz * fz > r * r) continue;
         const b = c.broken[i]; let h;
-        if (b) h = b.ray(X, o.y, Z, d, T); else h = this.rayPrism(this.rings(c, i), m[a + 2], m[a + 3], X, o.y, Z, d, T);
+        if (b) h = b.ray(X, o.y, Z, d, T); else h = this.rayB(c, i, X, o.y, Z, d, T);
         if (h < T) { T = h; hit = { c, i, b }; }
       }
     }

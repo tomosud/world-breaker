@@ -5,7 +5,7 @@ import { MeshBuf, hash, inPoly } from './meshbuf.js';
 import { buildGeo } from './world.js';
 import { buildingMat, simple } from './shaders.js';
 
-const PRICE = [85e3, 105e3, 165e3, 45e3, 160e3, 3e5]; // 1m³ あたりの被害額（円）。種類ごとのざっくりした再建費
+const PRICE = [85e3, 105e3, 165e3, 45e3, 160e3, 3e5, 21e4, 26e4, 12e4, 21e4]; // 1m³ あたりの被害額（円）。種類ごとのざっくりした再建費
 const mb = new MeshBuf(40000, 60000);
 
 function clip(poly, px, pz, qx, qz, tag) { // poly: [x,z,tag]… 半平面で切る。tag は「その頂点から出る辺」の素性
@@ -19,10 +19,13 @@ function clip(poly, px, pz, qx, qz, tag) { // poly: [x,z,tag]… 半平面で切
 }
 const area3 = p => { let s = 0; for (let i = 0, n = p.length, j = n - 3; i < n; j = i, i += 3) s += p[j] * p[i + 1] - p[i] * p[j + 1]; return s / 2; };
 
+// 頂点 [x,y,z,nx,ny,nz,u,v] の多角形を平面で切る。g が 0 以上の側を残す
+function cut(P, g) { const o = [], n = P.length; for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n], p = g(a), q = g(b); if (p >= 0) o.push(a); if ((p >= 0) !== (q >= 0)) { const t = p / (p - q); o.push(a.map((v, k) => v + (b[k] - v) * t)); } } return o; }
+
 export class Broken {
   constructor(w, c, i) {
     this.w = w; const m = c.meta, o = i * 16; this.key = w.bkey(c, i); this.ox = c.ox; this.oz = c.oz; this.gy = m[o + 1]; this.y0 = m[o + 2]; this.y1 = m[o + 3]; this.cx = m[o + 4]; this.cz = m[o + 5]; this.rad = m[o + 6];
-    this.C = [m[o + 11] >> 16 & 255, m[o + 11] >> 8 & 255, m[o + 11] & 255]; this.style = m[o + 12]; this.seed = m[o + 13]; this.mh = m[o + 15]; const ar = Math.max(4, m[o + 14]);
+    this.C = [m[o + 11] >> 16 & 255, m[o + 11] >> 8 & 255, m[o + 11] & 255]; this.style = m[o + 12]; this.seed = m[o + 13] & 255; const sk = this.sk = w.skin(c, i); this.mh = m[o + 15]; const ar = Math.max(4, m[o + 14]);
     this.R = w.rings(c, i).map(r => r.slice()); this.base = this.mh ? this.y0 : this.gy; const H = this.y1 - this.base, r = this.R[0];
     let bl = 0, ang = 0; for (let k = 0; k < r.length; k += 2) { const j = (k + 2) % r.length, a = r[j] - r[k], b = r[j + 1] - r[k + 1], l = a * a + b * b; if (l > bl) { bl = l; ang = Math.atan2(b, a); } }
     const cs = this.cs = Math.cos(ang), sn = this.sn = Math.sin(ang); let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
@@ -42,10 +45,25 @@ export class Broken {
       if (A < .4) continue; const flat = [], ho = []; let sx = 0, sz = 0, n = 0; for (const p of P) { if (flat.length) ho.push(flat.length / 2); for (let e = 0; e < p.length; e += 3) { flat.push(p[e], p[e + 1]); if (p === P[0]) { sx += p[e]; sz += p[e + 1]; n++; } } }
       const col = { i, j, P, A, flat, tri: null, ho, cx: sx / n, cz: sz / n, n: this.list.length }; this.cols[j * nx + i] = col; this.list.push(col);
     }
-    this.nc = this.list.length; this.alive = new Uint8Array(this.nc * nl).fill(1); this.total = this.left = this.alive.length; this.mesh = null; this.counted = false; this.dirty = true; this.used = 0;
+    this.nc = this.list.length; this.alive = new Uint8Array(this.nc * nl).fill(1); this.ln = new Array(nl).fill(this.nc);
+    if (sk) { // 表面より上のかたまりは最初から無いものとし、元の表面を割れ目に沿って切り分けておく
+      this.ln.fill(0); for (const q of this.list) { let t = sk.at(q.cx, q.cz); for (let e = 0; e < q.flat.length; e += 2) t = Math.max(t, sk.at(q.flat[e] * .8 + q.cx * .2, q.flat[e + 1] * .8 + q.cz * .2)); q.top = 0; for (let k = 0; k < nl; k++) if (k && this.base + (k + .12) * this.lh > t) this.alive[q.n * nl + k] = 0; else { this.ln[k]++; q.top = k; } }
+      this.sf = new Map(); const g = sk.g.attributes, A = (n, v, k) => g[n].array[v * g[n].itemSize + k], X = (i, j) => { const p = G(i, j); if (i > 0 && i < nx && j > 0 && j < nz) return p; const a = i === 0 ? a0 - 60 : i === nx ? a1 + 60 : a0 + (i + (hash(i, j, sd) - .5) * .62) * this.sa, b = j === 0 ? b0 - 60 : j === nz ? b1 + 60 : b0 + (j + (hash(i, j, sd + 7) - .5) * .62) * this.sb; return [a * cs - b * sn, a * sn + b * cs]; };
+      const own = (i, j) => { let c = this.cols[j * nx + i]; if (c) return c; let bd = 1e9; for (const q of this.list) { const d = (q.i - i) ** 2 + (q.j - j) ** 2; if (d < bd) { bd = d; c = q; } } return c; };
+      for (let q = 0; q < sk.idx.length; q += 3) {
+        const v = [sk.idx[q], sk.idx[q + 1], sk.idx[q + 2]], T = v.map(e => [A('position', e, 0), A('position', e, 1), A('position', e, 2), A('normal', e, 0) / 127, A('normal', e, 1) / 127, A('normal', e, 2) / 127, A('aUv', e, 0), A('aUv', e, 1)]), h = [A('aCol', v[0], 0), A('aCol', v[0], 1), A('aCol', v[0], 2), A('aInfo', v[0], 0), A('aInfo', v[0], 1), A('aInfo', v[0], 2)];
+        const u = T.map(p => (p[0] * cs + p[2] * sn - a0) / this.sa), s = T.map(p => (-p[0] * sn + p[2] * cs - b0) / this.sb), lim = (v, n) => Math.max(0, Math.min(n - 1, v)); for (let j = lim(Math.floor(Math.min(...s) - .35), nz), j1 = lim(Math.floor(Math.max(...s) + .35), nz); j <= j1; j++) for (let i = lim(Math.floor(Math.min(...u) - .35), nx), i1 = lim(Math.floor(Math.max(...u) + .35), nx); i <= i1; i++) {
+          const Q = [X(i, j), X(i + 1, j), X(i + 1, j + 1), X(i, j + 1)]; let p = T; for (let e = 0; e < 4 && p.length > 2; e++) { const a = Q[e], b = Q[(e + 1) & 3], dx = b[0] - a[0], dz = b[1] - a[1]; p = cut(p, w => dx * (w[2] - a[1]) - dz * (w[0] - a[0])); } if (p.length < 3) continue;
+          const c = own(i, j); if (!c) continue; let lo = 1e9, hi = -1e9; for (const w of p) { lo = Math.min(lo, w[1]); hi = Math.max(hi, w[1]); } const K = v => Math.max(0, Math.min(nl - 1, Math.floor((v - this.base) / this.lh)));
+          for (let k = K(lo + .001), k1 = K(hi - .001); k <= k1; k++) { let f = p; if (k > 0) { const y = this.base + k * this.lh; f = cut(f, w => w[1] - y); } if (k < nl - 1 && f.length > 2) { const y = this.base + (k + 1) * this.lh; f = cut(f, w => y - w[1]); } if (f.length < 3) continue; const id = c.n * nl + Math.min(k, c.top), L = this.sf.get(id); L ? L.push([f, h]) : this.sf.set(id, [[f, h]]); }
+        }
+      }
+      this.org = this.alive.slice(); sk.g = null;
+    }
+    this.total = this.left = this.alive.reduce((a, v) => a + v, 0); this.mesh = null; this.counted = false; this.dirty = true; this.used = 0;
   }
   dispose() { if (this.mesh) { this.mesh.removeFromParent(); this.mesh.geometry.dispose(); this.mesh = null; } }
-  ly(k, x, z) { return k <= 0 ? this.y0 : k >= this.nl ? this.y1 : this.base + (k + (hash(Math.round(x * 16), Math.round(z * 16), k) - .5) * .5) * this.lh; }
+  ly(k, x, z) { if (this.sk) return k <= 0 ? this.y0 : Math.max(this.y0, Math.min(this.base + k * this.lh, this.sk.at(x, z) - .12)); return k <= 0 ? this.y0 : k >= this.nl ? this.y1 : this.base + (k + (hash(Math.round(x * 16), Math.round(z * 16), k) - .5) * .5) * this.lh; }
   nb(c, e) { const i = c.i + (e === 1 ? 1 : e === 3 ? -1 : 0), j = c.j + (e === 2 ? 1 : e === 0 ? -1 : 0); return i < 0 || j < 0 || i >= this.nx || j >= this.nz ? null : this.cols[j * this.nx + i]; }
   cap(c, k, up, kind) {
     if (!c.tri) { c.tri = earcut(c.flat, c.ho.length ? c.ho : undefined); const f = c.flat, T = c.tri; for (let i = 0; i < T.length; i += 3) { const [a, b, d] = [T[i], T[i + 1], T[i + 2]]; if ((f[b * 2 + 1] - f[a * 2 + 1]) * (f[d * 2] - f[a * 2]) - (f[b * 2] - f[a * 2]) * (f[d * 2 + 1] - f[a * 2 + 1]) < 0) { T[i + 1] = d; T[i + 2] = b; } } }
@@ -53,15 +71,17 @@ export class Broken {
     for (let i = 0; i < c.tri.length; i += 3) up ? mb.tri(b + c.tri[i], b + c.tri[i + 1], b + c.tri[i + 2]) : mb.tri(b + c.tri[i], b + c.tri[i + 2], b + c.tri[i + 1]);
   }
   geo(M, rubble) {
-    mb.reset(); mb.style = this.style; mb.seed = this.seed; const nl = this.nl;
+    mb.reset(); const nl = this.nl, O = this.org;
+    if (O) for (const [id, L] of this.sf) if (M[id]) for (const [f, h] of L) { mb.color(h[0], h[1], h[2]); mb.style = h[3]; mb.seed = h[4]; mb.kind = h[5]; const b = mb.nv; for (const v of f) mb.v(...v); for (let e = 1; e + 1 < f.length; e++) mb.tri(b, b + e, b + e + 1); }
+    mb.style = this.style; mb.seed = this.seed;
     for (const c of this.list) for (let k = 0; k < nl; k++) {
       if (!M[c.n * nl + k]) continue;
       for (const p of c.P) for (let e = 0, n = p.length; e < n; e += 3) {
         const t = p[e + 2], j = (e + 3) % n, ax = p[e], az = p[e + 1], bx = p[j], bz = p[j + 1];
-        if (t >= 0) { mb.kind = 0; mb.color(...this.C); const E = this.E[t], u = E[2] + Math.hypot(ax - E[0], az - E[1]); mb.wall(ax, az, bx, bz, this.ly(k, ax, az), this.ly(k, bx, bz), this.ly(k + 1, ax, az), this.ly(k + 1, bx, bz), u, u + Math.hypot(bx - ax, bz - az), this.gy); }
-        else { const q = this.nb(c, -1 - t); if (!q || M[q.n * nl + k]) continue; mb.kind = 2; const u = ax * this.cs + az * this.sn + ax; mb.wall(ax, az, bx, bz, this.ly(k, ax, az), this.ly(k, bx, bz), this.ly(k + 1, ax, az), this.ly(k + 1, bx, bz), u, u + Math.hypot(bx - ax, bz - az), this.gy); }
+        if (t >= 0) { if (O) continue; mb.kind = 0; mb.color(...this.C); const E = this.E[t], u = E[2] + Math.hypot(ax - E[0], az - E[1]); mb.wall(ax, az, bx, bz, this.ly(k, ax, az), this.ly(k, bx, bz), this.ly(k + 1, ax, az), this.ly(k + 1, bx, bz), u, u + Math.hypot(bx - ax, bz - az), this.gy); }
+        else { const q = this.nb(c, -1 - t); if (!q || M[q.n * nl + k] || (O && !O[q.n * nl + k])) continue; mb.kind = 2; const u = ax * this.cs + az * this.sn + ax; mb.wall(ax, az, bx, bz, this.ly(k, ax, az), this.ly(k, bx, bz), this.ly(k + 1, ax, az), this.ly(k + 1, bx, bz), u, u + Math.hypot(bx - ax, bz - az), this.gy); }
       }
-      if (k === nl - 1) { mb.color(...this.C.map(v => v * .4 + 85)); this.cap(c, k + 1, true, 1); } else if (!M[c.n * nl + k + 1]) this.cap(c, k + 1, true, 2);
+      if (O && (k === nl - 1 || !O[c.n * nl + k + 1])) { } else if (k === nl - 1) { mb.color(...this.C.map(v => v * .4 + 85)); this.cap(c, k + 1, true, 1); } else if (!M[c.n * nl + k + 1]) this.cap(c, k + 1, true, 2);
       if (k > 0 ? !M[c.n * nl + k - 1] : this.mh || !rubble) this.cap(c, k, false, 2);
     }
     if (rubble && !this.mh && this.style !== 4) { // 瓦礫の山
@@ -80,8 +100,8 @@ export class Broken {
     this.mesh.visible = g.index.count > 0;
   }
   colAt(x, z) { const a = x * this.cs + z * this.sn - this.a0, b = -x * this.sn + z * this.cs - this.b0, i = Math.floor(a / this.sa), j = Math.floor(b / this.sb); return i < 0 || j < 0 || i >= this.nx || j >= this.nz ? null : this.cols[j * this.nx + i]; }
-  solid(x, y, z) { if (y < this.y0 || y > this.y1) return false; const c = this.colAt(x, z); if (!c) return false; const k = Math.max(0, Math.min(this.nl - 1, Math.floor((y - this.base) / this.lh))); return !!this.alive[c.n * this.nl + k] && inPoly(this.R, x, z); }
-  topUnder(x, y, z) { const c = this.colAt(x, z); if (!c || !inPoly(this.R, x, z)) return -1e9; for (let k = Math.min(this.nl - 1, Math.floor((y - this.base) / this.lh)); k >= 0; k--) if (this.alive[c.n * this.nl + k]) return this.base + (k + 1) * this.lh; return this.gy + .5; }
+  solid(x, y, z) { if (y < this.y0 || y > this.y1) return false; const c = this.colAt(x, z); if (!c) return false; const k = Math.max(0, Math.min(this.nl - 1, Math.floor((y - this.base) / this.lh))); return !!this.alive[c.n * this.nl + k] && (!this.sk || y <= this.sk.at(x, z)) && inPoly(this.R, x, z); }
+  topUnder(x, y, z) { const c = this.colAt(x, z); if (!c || !inPoly(this.R, x, z)) return -1e9; for (let k = Math.min(this.nl - 1, Math.floor((y - this.base) / this.lh)); k >= 0; k--) if (this.alive[c.n * this.nl + k]) return this.sk ? Math.min(this.base + (k + 1) * this.lh, this.sk.at(x, z)) : this.base + (k + 1) * this.lh; return this.gy + .5; }
   ray(x, y, z, d, T) {
     if (!this.left) return T; const qx = this.cx - x, qz = this.cz - z, dh = Math.hypot(d.x, d.z), st = Math.min(this.S, this.lh) * .3; let t0 = 0, t1 = T;
     if (dh > .01) { const tc = (qx * d.x + qz * d.z) / dh / dh, h = this.rad / dh; t0 = Math.max(0, tc - h); t1 = Math.min(T, tc + h); }
@@ -102,7 +122,7 @@ export class Broken {
       this.alive[q] = 0; k0++; out.push(c, k); } }
     if (k0) { this.left -= k0; this.dirty = true; } return k0;
   }
-  worth() { let a = 0; for (const c of this.list) a += c.A; return a * this.nl * this.lh * PRICE[this.style]; }
+  worth() { let a = 0; for (const c of this.list) a += c.A; return a * this.lh * (this.total / this.nc) * PRICE[this.style]; }
   unsupported() { // 支えを失った部分を連結成分ごとに返す
     const nl = this.nl, A = this.alive, N = A.length, S = new Uint8Array(N), Q = [], pit = !this.mh && this.w.cgrid.size; for (const c of this.list) if (A[c.n * nl] && !(pit && this.w.off(this.ox + c.cx, this.oz + c.cz) < -1.5)) { // 足元が掘れた柱は支えにならない
       S[c.n * nl] = 1; Q.push(c.n * nl); }
@@ -110,7 +130,7 @@ export class Broken {
     for (let k = 0; k < nl; k++) { // 下の階から順に、柱→はり出し（2 マスまで）で支持を伝える
       if (k) for (const c of this.list) { const q = c.n * nl + k; if (A[q] && S[q - 1]) S[q] = 1; }
       for (let s = 0; s < 2; s++) { const add = []; for (const c of this.list) { const q = c.n * nl + k; if (A[q] && !S[q]) for (let e = 0; e < 4; e++) { const b = this.nb(c, e); if (b && S[b.n * nl + k]) { add.push(q); break; } } } for (const q of add) S[q] = 1; }
-      let n = 0; for (const c of this.list) n += S[c.n * nl + k]; if (n < this.nc * need && k < nl - 1) { lost = k; break; }
+      let n = 0; for (const c of this.list) n += S[c.n * nl + k]; if (n < this.ln[k] * need && k < nl - 1) { lost = k; break; }
     }
     if (lost < nl) for (const c of this.list) for (let k = lost + 1; k < nl; k++) S[c.n * nl + k] = 0;
     const seen = new Uint8Array(N), comps = [];
@@ -161,7 +181,7 @@ export class Destruction {
       if (!c.n) continue; const px = c.ox + s / 2 - o.x, pz = c.oz + s / 2 - o.z, cr = s * .71 + c.maxR, dh = Math.hypot(mid.x, mid.z) || 1e-6, a = (px * mid.x + pz * mid.z) / dh; if (a < -cr || a > len + cr || Math.abs(px * mid.z - pz * mid.x) / dh > cr + Math.max(0, a) * ang) continue; const m = c.meta;
       for (let i = 0; i < c.n; i++) {
         const q = i * 16, x = m[q + 4] + c.ox - o.x, z = m[q + 5] + c.oz - o.z, r = m[q + 6], b = c.broken[i]; if (b && !b.left) continue; const t = (x * mid.x + z * mid.z) / dh; if (t < -r || t > len + r || Math.abs(x * mid.z - z * mid.x) / dh > r + Math.max(0, t) * ang * .6 + 1) continue; const y = o.y + mid.y / dh * t, sl = Math.abs(mid.y / dh) * r + Math.max(0, t) * ang + 3; if (y + sl < m[q + 2] || y - sl > m[q + 3]) continue;
-        if (!b) { const K = Math.min(9, 1 + Math.ceil(ang * Math.max(t, 1) / 2.5)); let ok = false; for (let j = 0; j <= K && !ok; j++) { const v = d0.clone().lerp(d1, j / K).normalize(); ok = this.w.rayPrism(this.w.rings(c, i), m[q + 2], m[q + 3], o.x - c.ox, o.y, o.z - c.oz, v, len) < len; } if (!ok) continue; }
+        if (!b) { const K = Math.min(9, 1 + Math.ceil(ang * Math.max(t, 1) / 2.5)); let ok = false; for (let j = 0; j <= K && !ok; j++) { const v = d0.clone().lerp(d1, j / K).normalize(); ok = this.w.rayB(c, i, o.x - c.ox, o.y, o.z - c.oz, v, len) < len; } if (!ok) continue; }
         this.q.push({ c, i, at: this.time + Math.max(0, t) / 2500, cut: { o: o.clone(), d0, d1, N, len } });
       }
     }
@@ -195,7 +215,7 @@ export class Destruction {
     let y = 1e9, vol = 0; for (let i = 0; i < gone.length; i += 2) { y = Math.min(y, B.base + gone[i + 1] * B.lh); vol += gone[i].A * B.lh; } y = Math.max(B.gy, y - f.drop); const n = gone.length / 2; this.score.cells += n; this.cost(vol * PRICE[B.style]);
     const lim = Math.min(26, n * 2); for (let q = 0; q < lim; q++) { const c = gone[Math.floor(Math.random() * n) * 2], a = Math.atan2(c.cz - B.cz, c.cx - B.cx) + (Math.random() - .5) * 1.4, s = 5 + Math.random() * Math.min(24, 8 + B.rad * .4); this.chunk(B.ox + c.cx, y + Math.random() * B.lh, B.oz + c.cz, Math.cos(a) * s, 3 + Math.random() * 9, Math.sin(a) * s, Math.min(4, B.S * (.25 + Math.random() * .35)), Math.random() < .5 ? B.C : [126, 120, 112]); }
     const pf = Math.min(12, 2 + n / 8); for (let q = 0; q < pf; q++) { const c = gone[Math.floor(Math.random() * n) * 2], a = Math.atan2(c.cz - B.cz, c.cx - B.cx), s = 5 + Math.random() * 14 + Math.min(10, B.rad * .2); this.fx.dust(B.ox + c.cx, y + 2, B.oz + c.cz, Math.min(26, B.S * 1.7 + 3 + B.rad * .12), B.C, Math.cos(a) * s, 1 + Math.random() * 4, Math.sin(a) * s); }
-    const d = Math.hypot(B.ox + B.cx - this.w.eye.x, B.oz + B.cz - this.w.eye.z); this.shake = Math.max(this.shake, Math.min(1, vol / 2500) * 60 / (60 + d)); this.audio.crush(Math.min(1, vol / 3000), d); if (y < B.gy + 12) this.onCrush(B.ox + B.cx, B.gy, B.oz + B.cz, B.rad, vol); this.tally(B); if (!B.dent && B.style < 4 && B.left < B.total * .15) { B.dent = 1; this.onDent(B.ox + B.cx, B.oz + B.cz, B.rad); }
+    const d = Math.hypot(B.ox + B.cx - this.w.eye.x, B.oz + B.cz - this.w.eye.z); this.shake = Math.max(this.shake, Math.min(1, vol / 2500) * 60 / (60 + d)); this.audio.crush(Math.min(1, vol / 3000), d); if (y < B.gy + 12) this.onCrush(B.ox + B.cx, B.gy, B.oz + B.cz, B.rad, vol); this.tally(B); if (!B.dent && (B.style < 4 || B.style > 5) && B.left < B.total * .15) { B.dent = 1; this.onDent(B.ox + B.cx, B.oz + B.cz, B.rad); }
   }
   step(dt) {
     this.time += dt; const t0 = performance.now(); let n = 0;
@@ -203,7 +223,7 @@ export class Destruction {
       const q = this.q.shift(); let { c, i } = q; if (c.dead) { const k = this.w.bkey(c, i), b = this.w.broken.get(k); if (!b) continue; c = null; q.B = b; }
       if (q.cut) { const B = q.B || this.get(c, i), u = q.cut, out = []; if (B.left && B.slice({ x: u.o.x - B.ox, y: u.o.y, z: u.o.z - B.oz }, u.d0, u.d1, u.N, u.len, out)) { this.dirty.add(B); this.check.add(B); this.cutFx(B, out); } continue; }
       if (c && !c.broken[i] && !this.touches(c, i, q)) continue; const B = q.B || this.get(c, i); if (!B.left) continue; const out = []; if (!B.hit(q.x - B.ox, q.y, q.z - B.oz, q.r, out)) continue; this.dirty.add(B); this.check.add(B); this.debris(B, out, q.x, q.y, q.z, q.k);
-      if (!B.gas && B.style < 4 && this.gas.length < 3) { B.gas = 1; if (Math.random() < .035) { const j = Math.floor(Math.random() * out.length / 2) * 2, c = out[j]; this.gas.push({ t: .5 + Math.random() * 1.4, B, x: B.ox + c.cx, y: B.base + (out[j + 1] + .5) * B.lh, z: B.oz + c.cz, r: Math.min(26, 9 + B.S * 1.3) }); } } // まれに屋内で誘爆
+      if (!B.gas && B.style < 4 && !B.sk && this.gas.length < 3) { B.gas = 1; if (Math.random() < .035) { const j = Math.floor(Math.random() * out.length / 2) * 2, c = out[j]; this.gas.push({ t: .5 + Math.random() * 1.4, B, x: B.ox + c.cx, y: B.base + (out[j + 1] + .5) * B.lh, z: B.oz + c.cz, r: Math.min(26, 9 + B.S * 1.3) }); } } // まれに屋内で誘爆
     } }
     this.gas = this.gas.filter(g => { if ((g.t -= dt) > 0) return true; this.onGas(g, g.r); return false; });
     for (const B of this.check) { if (performance.now() - t0 > 8 && n) break; n++; this.check.delete(B); this.above(B); if (!B.left) continue; for (const L of B.unsupported()) { if (L.length < 4) { const g = []; for (const q of L) { B.alive[q] = 0; g.push(B.list[q / B.nl | 0], q % B.nl); } B.left -= L.length; B.dirty = true; this.debris(B, g, B.ox + B.cx, B.y1 + 20, B.oz + B.cz, .25); } else { this.fall.push(new Falling(B, L)); if (L.length > 60) this.audio.groan(Math.hypot(B.ox + B.cx - this.w.eye.x, B.oz + B.cz - this.w.eye.z)); } this.dirty.add(B); } }

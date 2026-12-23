@@ -32,7 +32,7 @@
   <div id="spots"></div>
   <div class="set">
     <label>時刻 <output id="timeL"></output><input id="time" type="range" min="0" max="24" step="0.1"></label>
-    <label>時間の流れ <select id="flow"><option value="off">止める</option><option value="slow">ゆっくり</option><option value="mid">ふつう</option><option value="fast">はやい</option></select></label><span></span>
+    <label>時間の流れ <select id="flow"><option value="off">止める</option><option value="slow">ゆっくり</option><option value="mid">ふつう</option><option value="fast">はやい</option></select></label><label>画面の揺れ <select id="shake"><option value="off">なし</option><option value="low">ひかえめ</option><option value="high">つよめ</option></select></label>
     <label>画質 <select id="qual"><option value="auto">自動</option><option value="low">軽い</option><option value="high">きれい</option></select></label>
     <button id="mute">音 オン</button>
   </div>
@@ -42,7 +42,7 @@
 <section id="map" aria-label="世界地図"><canvas></canvas><div class="mt"><button id="closeMap">戻る</button><button id="zi" aria-label="拡大">＋</button><button id="zo" aria-label="縮小">−</button></div><button id="goPin" class="go" hidden></button><p>行きたい場所をクリック</p></section>
 
 <div id="load"><div id="loadName"></div><div class="bar"><i id="loadBar"></i></div><div id="loadSub">街を組み立てています</div></div>
-<footer><span id="fps"></span> fps ・ © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors ・ <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> ・ <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> ・ 標高 <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a></footer>
+<footer><span id="fps"></span> fps ・ © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors ・ <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> ・ <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> ・ <a href="https://overturemaps.org/" target="_blank" rel="noopener">Overture Maps Foundation</a> ・ 標高 <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a></footer>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>
