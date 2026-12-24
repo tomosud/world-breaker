@@ -5,7 +5,7 @@ import { patch } from './shaders.js';
 const R = Math.random, J = s => (R() - .5) * s, V3 = THREE.Vector3;
 const W = [.9, .91, .92], G = [.03, .04, .055], M = [.5, .52, .55], LIV = [[.62, .05, .06], [.04, .12, .42], [.04, .34, .3], [.75, .38, .04]];
 const tube = (r0, r1, l, x, y, z, c, k = 0) => [new THREE.CylinderGeometry(r0, r1, l, 14, 1).rotateX(Math.PI / 2).translate(x, y, z), c, k];
-const wing = (s, y, z, span, c0, c1, sweep, up, c) => { // 後退翼：s は左右
+export const wing = (s, y, z, span, c0, c1, sweep, up, c) => { // 後退翼：s は左右
   const a = [0, y, z + c0 / 2], b = [0, y, z - c0 / 2], e = [s * span, y + up, z - sweep + c1 / 2], d = [s * span, y + up, z - sweep - c1 / 2], P = [], q = (...L) => { for (const i of s > 0 ? L : [L[0], L[2], L[1], L[3], L[5], L[4]]) P.push(...i); }, t = p => [p[0], p[1] + .28, p[2]];
   q(t(a), t(e), t(b), t(b), t(e), t(d)); q(a, b, e, b, d, e); q(a, e, t(a), t(a), e, t(e)); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals(); return [g, c, 0];
 };

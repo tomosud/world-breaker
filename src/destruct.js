@@ -84,7 +84,7 @@ export class Broken {
       if (O && (k === nl - 1 || !O[c.n * nl + k + 1])) { } else if (k === nl - 1) { mb.color(...this.C.map(v => v * .4 + 85)); this.cap(c, k + 1, true, 1); } else if (!M[c.n * nl + k + 1]) this.cap(c, k + 1, true, 2);
       if (k > 0 ? !M[c.n * nl + k - 1] : this.mh || !rubble) this.cap(c, k, false, 2);
     }
-    if (rubble && !this.mh && this.style !== 4) { // 瓦礫の山
+    if (rubble && !this.sunk && !this.mh && this.style !== 4) { // 瓦礫の山
       const hr = Math.min(5, .6 + (this.y1 - this.gy) * .045), g = this.gy;
       for (const c of this.list) if (!M[c.n * nl]) {
         const f = c.P[0], hy = (x, z) => g + .1 + hash(Math.round(x * 16), Math.round(z * 16), 3) * hr * .7, top = g + hr * (.5 + hash(c.n, 5) * .9); mb.kind = 2; mb.color(...this.C);
@@ -101,7 +101,7 @@ export class Broken {
   }
   colAt(x, z) { const a = x * this.cs + z * this.sn - this.a0, b = -x * this.sn + z * this.cs - this.b0, i = Math.floor(a / this.sa), j = Math.floor(b / this.sb); return i < 0 || j < 0 || i >= this.nx || j >= this.nz ? null : this.cols[j * this.nx + i]; }
   solid(x, y, z, A = this.alive) { if (y < this.y0 || y > this.y1) return false; const c = this.colAt(x, z); if (!c) return false; const k = Math.max(0, Math.min(this.nl - 1, Math.floor((y - this.base) / this.lh))); return !!A[c.n * this.nl + k] && (!this.sk || y <= this.sk.at(x, z)) && inPoly(this.R, x, z); }
-  topUnder(x, y, z) { const c = this.colAt(x, z); if (!c || !inPoly(this.R, x, z)) return -1e9; for (let k = Math.min(this.nl - 1, Math.floor((y - this.base) / this.lh)); k >= 0; k--) if (this.alive[c.n * this.nl + k]) return this.sk ? Math.min(this.base + (k + 1) * this.lh, this.sk.at(x, z)) : this.base + (k + 1) * this.lh; return this.gy + .5; }
+  topUnder(x, y, z) { const c = this.colAt(x, z); if (!c || !inPoly(this.R, x, z)) return -1e9; for (let k = Math.min(this.nl - 1, Math.floor((y - this.base) / this.lh)); k >= 0; k--) if (this.alive[c.n * this.nl + k]) return this.sk ? Math.min(this.base + (k + 1) * this.lh, this.sk.at(x, z)) : this.base + (k + 1) * this.lh; return this.sunk ? -1e9 : this.gy + .5; }
   ray(x, y, z, d, T, A) { // A: 落下中のかたまりを調べるときの残りマス
     if (!A && !this.left) return T; const qx = this.cx - x, qz = this.cz - z, dh = Math.hypot(d.x, d.z), st = Math.min(this.S, this.lh) * .3; let t0 = 0, t1 = T;
     if (dh > .01) { const tc = (qx * d.x + qz * d.z) / dh / dh, h = this.rad / dh; t0 = Math.max(0, tc - h); t1 = Math.min(T, tc + h); }
@@ -236,6 +236,10 @@ export class Destruction {
     this.tally(B);
   }
   cutFx(B, out, f) { let vol = 0; const n = out.length / 2; for (let i = 0; i < out.length; i += 2) vol += out[i].A * B.lh; this.score.cells += n; this.cost(vol * PRICE[B.style]); for (let j = 0; j < Math.min(5, n); j++) { const i = Math.floor(Math.random() * n) * 2, { x, y, z } = this.pos(B, out[i], out[i + 1], f), r = () => (Math.random() - .5) * 9; this.chunk(x, y, z, r(), 2 + Math.random() * 4, r(), Math.min(1.6, B.S * .22), [255, 150, 70]); this.fx.puff(x, y, z, r() * .3, 1, r() * .3, B.S * .5, 1, .45, 9, 3.2, 1.2, .8, 1); if (j < 2) this.fx.puff(x, y, z, r() * .3, 3, r() * .3, B.S * .4, 1.6, 1.8, .2, .19, .18, .4); } this.tally(B); }
+  undermine(x, z, r) { // 足元の地面を失った建物は穴へ崩れ落ちる
+    const w = this.w; for (const [c, i] of w.near(x, z, r)) { const m = c.meta, a = i * 16; if (m[a + 12] === 5 || c.broken[i]?.sunk) continue; const X = m[a + 4], Z = m[a + 5], g = w.rings(c, i)[0], y0 = m[a + 2]; let s = 0, n = 0; const hole = (px, pz) => { n++; if (w.heightAt(px + c.ox, pz + c.oz) < y0 - 9) s++; }; hole(X, Z); const st = Math.max(2, Math.ceil(g.length / 16) * 2); for (let q = 0; q < g.length; q += st) { hole(X + (g[q] - X) * .85, Z + (g[q + 1] - Z) * .85); hole(X + (g[q] - X) * .45, Z + (g[q + 1] - Z) * .45); }
+      if (s / n < .34) continue; const T = this.get(c, i), L = []; T.sunk = T.dirty = true; this.dirty.add(T); for (let q = 0; q < T.alive.length; q++) if (T.alive[q]) L.push(q); if (L.length) { T.gy = Math.min(T.gy, w.heightAt(X + c.ox, Z + c.oz)); this.fall.push(new Falling(T, L)); this.dirty.add(T); this.check.add(T); } }
+  }
   above(B) { // 上に載っている別棟（塔の上層など）も、下を失えば落ちる
     if (B.style === 4) return; const X = B.ox + B.cx, Z = B.oz + B.cz;
     for (const [c, i] of this.w.near(X, Z, B.rad)) {

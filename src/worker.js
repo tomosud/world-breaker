@@ -5,6 +5,15 @@ import { MeshBuf, hash, inPoly } from './meshbuf.js';
 import { pick, shape, frame, tags } from './forms.js';
 
 let TILES = '';
+/* 標高データの傷を消す：まわりを崖のような段差で囲まれた小さな塊は、周囲の高さで埋める */
+function despike(f, px) {
+  const T = Math.max(40, px * 1.6), W = 256; let bad = 0; for (let i = 0; i < 65535 && !bad; i++) if (((i & 255) < 255 && Math.abs(f[i] - f[i + 1]) > T) || (i < 65280 && Math.abs(f[i] - f[i + W]) > T)) bad = 1; if (!bad) return 0;
+  const id = new Int32Array(65536).fill(-1), q = new Int32Array(65536), sz = []; const nb = (i, k) => k === 0 ? ((i & 255) < 255 ? i + 1 : -1) : k === 1 ? ((i & 255) > 0 ? i - 1 : -1) : k === 2 ? (i < 65280 ? i + W : -1) : i >= W ? i - W : -1;
+  for (let s = 0; s < 65536; s++) { if (id[s] >= 0) continue; const c = sz.length; let a = 0, b = 0; q[b++] = s; id[s] = c; while (a < b) { const i = q[a++]; for (let k = 0; k < 4; k++) { const j = nb(i, k); if (j >= 0 && id[j] < 0 && Math.abs(f[j] - f[i]) <= T) { id[j] = c; q[b++] = j; } } } sz.push(b); }
+  let b = 0, n = 0; const ok = new Uint8Array(65536), big = Math.max(...sz) * .25; for (let i = 0; i < 65536; i++) if (sz[id[i]] >= Math.min(big, 9000)) ok[i] = 1; else n++; if (!n) return 0;
+  for (let i = 0; i < 65536; i++) if (ok[i]) for (let k = 0; k < 4; k++) { const j = nb(i, k); if (j >= 0 && !ok[j]) { q[b++] = i; break; } }
+  for (let a = 0; a < b; a++) { const i = q[a]; for (let k = 0; k < 4; k++) { const j = nb(i, k); if (j >= 0 && !ok[j]) { ok[j] = 1; f[j] = f[i]; q[b++] = j; } } } return n;
+}
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
 const EXT = 4096, N = 48;
 
@@ -45,6 +54,7 @@ const demTile = (z, x, y) => dem.get(`${z}/${x}/${y}`, async () => {
       dctx.clearRect(0, 0, 256, 256); dctx.drawImage(im, 0, 0); im.close();
       const d = dctx.getImageData(0, 0, 256, 256).data;
       for (let i = 0; i < 65536; i++) f[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768;
+      despike(f, 156543 / n * Math.cos(Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + .5) / n)))));
       // 元データに混じる針のような異常値を、周囲の中央値で置き換える
       const lim = 150 * 2 ** Math.max(0, 12 - z), g = f.slice(), at = (x, y) => g[Math.min(255, Math.max(0, y)) * 256 + Math.min(255, Math.max(0, x))];
       for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
@@ -115,7 +125,7 @@ function decode(b) {
 const areaOf = r => { let s = 0; for (let i = 0, n = r.length, j = n - 2; i < n; j = i, i += 2) s += r[j] * r[i + 1] - r[i] * r[j + 1]; return s / 2; };
 
 /* ---------- 標高 ---------- */
-const ready = async (z, x0, y0, x1, y1) => { // ピクセル範囲
+const ready = async (z, x0, y0, x1, y1, raw) => { // ピクセル範囲
   const jobs = [], T = {};
   for (let ty = Math.floor(y0 / 256); ty <= Math.floor(y1 / 256); ty++) for (let tx = Math.floor(x0 / 256); tx <= Math.floor(x1 / 256); tx++)
     jobs.push(demTile(z, tx, ty).then(f => { T[tx + ',' + ty] = f; }));
@@ -126,7 +136,7 @@ const ready = async (z, x0, y0, x1, y1) => { // ピクセル範囲
     const i = Math.floor(x), j = Math.floor(y), a = x - i, b = y - j;
     return (px(i, j) * (1 - a) + px(i + 1, j) * a) * (1 - b) + (px(i, j + 1) * (1 - a) + px(i + 1, j + 1) * a) * b;
   };
-  return (x, y) => {
+  if (raw) return bil; return (x, y) => {
     const c = bil(x, y); let h = c;
     if (z === 12) { // 市街地では DEM に建物が写り込むので均す
       let lo = c, hi = c, s = c;
@@ -249,6 +259,10 @@ async function ground({ z, x, y, k, res }) {
     q.setTransform(1, 0, 0, 1, 0, 0); q.fillStyle = '#000'; q.fillRect(0, 0, M, M); view(q, M, z, x, y, zz, xx, yy, d); q.fillStyle = '#fff';
     for (const f of oc) { pathOf(q, f, 1); q.fill(); } sea = q.getImageData(0, 0, M, M).data;
   }
+  let bed = null; if (sea) { // 海底：細かい標高データは海が 0 なので、世界中の水深が入っている縮尺 10 の値を使う
+    const Q = 256 * 2 ** (10 - z), a0 = x * Q - .5, b0 = y * Q - .5, D = await ready(10, a0 - 2, b0 - 2, a0 + Q + 2, b0 + Q + 2, true); bed = new Float32Array(M * M);
+    for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const n = j * M + i, X = a0 + i / N * Q, Y = b0 + j / N * Q, w = Math.sin(X * 2.1 + Math.sin(Y * 1.3) * 2) * Math.sin(Y * 1.7 + 1) * 1.6 + Math.sin(X * 7.3 + Y * 3.1) * Math.sin(Y * 8.9 - X * 2.2) * .9; bed[n] = sea[n * 4] > 128 ? Math.min(D(X, Y), -5) + w : -.2; }
+  }
   const size = k / 2 ** z, st = size / N, hs = new Float32Array(M * M), nv = M * M + 4 * M;
   const pos = new Float32Array(nv * 3), nor = new Int8Array(nv * 4), uv = new Float32Array(nv * 2);
   for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) {
@@ -269,7 +283,7 @@ async function ground({ z, x, y, k, res }) {
     for (let a = 0; a < 3; a++) pos[q * 3 + a] = pos[n * 3 + a]; pos[q * 3 + 1] -= drop;
     for (let a = 0; a < 4; a++) nor[q * 4 + a] = nor[n * 4 + a]; uv[q * 2] = uv[n * 2]; uv[q * 2 + 1] = uv[n * 2 + 1]; q++;
   }
-  return [{ bmp, gl, hs, pos, nor, uv, places: z >= 10 ? places(V, zs, xs, ys) : [] }, [bmp, gl, hs.buffer, pos.buffer, nor.buffer, uv.buffer]];
+  return [{ bmp, gl, hs, bed, pos, nor, uv, places: z >= 10 ? places(V, zs, xs, ys) : [] }, [...(bed ? [bed.buffer] : []), bmp, gl, hs.buffer, pos.buffer, nor.buffer, uv.buffer]];
 }
 function places(V, z, x, y) {
   const n = 2 ** z, o = [];
@@ -419,7 +433,7 @@ async function cell({ x, y, k, level, d = 0, fast }) { // z16 セル
     const b = L[bi], out = b.rings[0]; let cx = 0, cz = 0, lo = 1e9; const nn = out.length / 2;
     for (let i = 0; i < out.length; i += 2) { cx += out[i]; cz += out[i + 1]; } cx /= nn; cz /= nn;
     let gy;
-    if (b.br) { const a = H(b.br[0], b.br[1]), c = H(b.br[2], b.br[3]); const g = H(cx, cz); gy = Math.max(g, a + (c - a) * b.t); if (b.pil) lo = g; else lo = gy; }
+    if (b.br) { const a = H(b.br[0], b.br[1]), c = H(b.br[2], b.br[3]); const g = H(cx, cz); gy = Math.max(g, a + (c - a) * b.t); if (b.pil) lo = g; else lo = gy; if (hasOcean && b.pil) lo -= 30; }
     else { gy = H(cx, cz); const st = Math.max(2, Math.ceil(nn / 6) * 2); for (let i = 0; i < out.length; i += st) lo = Math.min(lo, H(out[i], out[i + 1])); }
     const y0 = b.mh ? gy + b.mh : Math.min(lo, gy) - 1.5, y1 = gy + b.h, seed = Math.floor(b.q * 255), h2 = hash(b.n, 7), h3 = hash(b.n, 13), ht = b.h - b.mh * 0;
     let style, C, RC, lk = null, fac = 0; mb.fac = 0;

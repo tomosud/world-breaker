@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three.module.min.js';
-import { buildingMat, groundMat, simple } from './shaders.js';
+import { buildingMat, groundMat, bedMat, U, simple } from './shaders.js';
 import { hash, inPoly } from './meshbuf.js';
 
 export const C = 40075016.686, N = 48, M = N + 1;
@@ -12,9 +12,10 @@ const tkey = (z, x, y) => (y * 2 ** z + x) * 32 + z;
 export class Pool {
   constructor(n, tiles) {
     this.id = 0; this.cb = new Map();
-    this.w = Array.from({ length: n }, () => {
-      const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); w.busy = 0; w.postMessage({ op: 'init', tiles });
-      w.onmessage = ({ data }) => { if (data.forms) { this.onForms?.(...data.forms); return; } w.busy--; const c = this.cb.get(data.id); this.cb.delete(data.id); data.err ? c[1](new Error(data.err)) : c[0](data.r); }; w.onerror = e => console.error('worker', e.message, e.lineno); return w;
+    this.w = Array.from({ length: n }, () => { // 読み込みに失敗したら、頼んだ仕事ごとやり直す
+      const w = { busy: 0, sent: new Map(), n: 0, postMessage(m) { if (!w.up && m.id) w.sent.set(m.id, m); w.k.postMessage(m); } };
+      const on = ({ data }) => { w.up = true; w.sent.clear(); if (data.forms) { this.onForms?.(...data.forms); return; } w.busy--; const c = this.cb.get(data.id); this.cb.delete(data.id); data.err ? c[1](new Error(data.err)) : c[0](data.r); };
+      const start = () => { const k = w.k = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); k.onmessage = on; k.onerror = e => { if (w.up || w.n > 5) { console.error('worker', e.message, e.lineno); return; } k.terminate(); setTimeout(start, 300 * 2 ** w.n++); }; k.postMessage({ op: 'init', tiles }); for (const m of w.sent.values()) k.postMessage(m); }; start(); return w;
     });
   }
   pick(z, x, y) { const d = Math.max(0, z - 14); return this.w[((x >> d) + (y >> d)) % this.w.length]; }
@@ -75,7 +76,7 @@ export class World {
     for (const t of this.tiles.values()) this.freeTile(t); for (const c of this.cells.values()) this.freeCell(c); for (const b of this.broken.values()) b.dispose();
     this.tiles.clear(); this.cells.clear(); this.broken.clear(); this.places.clear(); this.install.length = 0; this.craters.length = 0; this.cgrid.clear();
   }
-  freeTile(t) { if (t.pm) { t.pm.geometry.dispose(); t.pm = null; } if (t.mesh) { this.group.remove(t.mesh); t.mesh.geometry.dispose(); t.map.dispose(); t.glow.dispose(); t.map.image?.close?.(); t.glow.image?.close?.(); t.mesh.material.dispose(); t.mesh = null; } }
+  freeTile(t) { if (t.bm) { t.bm.geometry.dispose(); t.bm = null; } if (t.pm) { t.pm.geometry.dispose(); t.pm = null; } if (t.mesh) { this.group.remove(t.mesh); t.mesh.geometry.dispose(); t.map.dispose(); t.glow.dispose(); t.map.image?.close?.(); t.glow.image?.close?.(); t.mesh.material.dispose(); t.mesh = null; } }
   freeCell(c) { if (c.mesh) { this.group.remove(c.mesh); c.mesh.geometry.dispose(); } for (const t of c.trees || []) { this.group.remove(t); t.dispose(); } c.mesh = null; c.trees = null; c.dead = true; }
   ll(x, z) { return toLL(this.ox + x / this.k, this.oy + z / this.k); }
 
@@ -95,7 +96,7 @@ export class World {
     };
     const z = 9, n = 2 ** z, cx = Math.floor(mx * n), cy = Math.floor(my * n);
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (cy + j >= 0 && cy + j < n) { for (const t of rec(z, cx + i, cy + j)[1]) show.add(t); }
-    for (const [key, t] of this.tiles) { if (t.mesh) { t.mesh.visible = show.has(t); const y = t.low === now ? -30 : 0; if (t.mesh.position.y !== y) { t.mesh.position.y = y; t.mesh.updateMatrix(); t.mesh.updateMatrixWorld(true); } } if (now - t.used > (t.z > 13 ? 240 : 900) && !show.has(t) && !t.busy) { this.freeTile(t); this.tiles.delete(key); } }
+    for (const [key, t] of this.tiles) { if (t.mesh) { t.mesh.visible = show.has(t); if (t.bm) t.bm.visible = U.uUnder.value > 0; const y = t.low === now ? -30 : 0; if (t.mesh.position.y !== y) { t.mesh.position.y = y; t.mesh.updateMatrix(); t.mesh.updateMatrixWorld(true); } } if (now - t.used > (t.z > 13 ? 240 : 900) && !show.has(t) && !t.busy) { this.freeTile(t); this.tiles.delete(key); } }
     // 建物セル
     const R0 = 1150 * this.quality, R1 = (3000 + Math.min(1500, alt * 2)) * this.quality, s = k / 65536, gx = Math.floor(mx * 65536), gy = Math.floor(my * 65536), r = Math.ceil(R1 / s), eye = this.eye || cam, ex = cam.x - eye.x, ez = cam.z - eye.z, go = this.go, gl = go ? Math.hypot(go.x, go.z) : 0, fast = Math.min(1, gl / 600), fx = gl > 60 ? go.x / gl : dirX, fz = gl > 60 ? go.z / gl : dirZ; let front = R1 + Math.hypot(ex, ez); // front: 進む先で、まだ街ができていない一番近い所までの距離
     for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
@@ -115,11 +116,11 @@ export class World {
     try { r = await this.pool.call(w, { op: 'ground', z, x: ((x % n) + n) % n, y, k: this.k, res: z >= 16 ? 1024 : 512 }); } catch (e) { console.warn('ground', z, x, y, e.message); setTimeout(() => { if (this.tiles.get(key) === t) this.tiles.delete(key); }, 4000); return; }
     if (ep !== this.epoch) { r.bmp.close(); r.gl.close(); return; }
     this.install.push(() => {
-      if (ep !== this.epoch) return; t.busy = false; t.hs = r.hs; const g = new THREE.BufferGeometry(); g.setIndex(gIdx);
+      if (ep !== this.epoch) return; t.busy = false; t.hs = r.hs; t.bed = r.bed; const g = new THREE.BufferGeometry(); g.setIndex(gIdx);
       g.setAttribute('position', new THREE.BufferAttribute(r.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(r.nor, 4, true)); g.setAttribute('aUv', new THREE.BufferAttribute(r.uv, 2));
       const T = b => { const q = new THREE.Texture(b); q.flipY = false; q.generateMipmaps = true; q.minFilter = THREE.LinearMipmapLinearFilter; q.needsUpdate = true; return q; };
       t.map = T(r.bmp); t.map.colorSpace = THREE.SRGBColorSpace; t.map.anisotropy = 8; t.glow = T(r.gl); t.mesh = new THREE.Mesh(g, groundMat(t.map, t.glow)); t.size = this.k / n; t.x0 = (x / n - this.ox) * this.k; t.z0 = (y / n - this.oy) * this.k;
-      t.mesh.position.set(t.x0, 0, t.z0); t.mesh.receiveShadow = true; t.mesh.visible = false; t.mesh.updateMatrixWorld(); t.mesh.matrixAutoUpdate = false; this.group.add(t.mesh); if (this.craters.length) this.patch(t, this.craters); for (const p of r.places) this.places.set(p.n + p.c, p); if (this.places.size > 6000) this.places.clear();
+      if (t.bed) this.bedMesh(t); t.mesh.position.set(t.x0, 0, t.z0); t.mesh.receiveShadow = true; t.mesh.visible = false; t.mesh.updateMatrixWorld(); t.mesh.matrixAutoUpdate = false; this.group.add(t.mesh); if (this.craters.length) this.patch(t, this.craters); for (const p of r.places) this.places.set(p.n + p.c, p); if (this.places.size > 6000) this.places.clear();
     });
   }
   async reqCell(w, { x, y, key, level, old, d }) {
@@ -157,23 +158,27 @@ export class World {
   /* 地面の凹み：触れた格子だけ細かく割り直し、すり鉢状に掘り下げる */
   crater(x, z, R, dep, x2, z2) { // x2,z2 を渡すと溝になる
     let c = null; const s = x2 !== undefined; if (!s) for (const q of this.cgrid.get(ckey(x, z)) || []) if (!q.s && Math.hypot(q.x - x, q.z - z) < q.R * .4 && R > q.R * .45 && R < q.R * 1.5) { c = q; break; }
-    if (c) { if (c.dep >= c.R * .62 && R <= c.R) return; c.dep = Math.min(c.R * .62, Math.max(c.dep + dep * .5, dep)); }
-    else { c = { x, z, R, dep, s, x2, z2, p: Math.random() * 6.3, q: Math.random() * 6.3 }; this.craters.push(c); const L = R * 1.75, a0 = Math.floor((Math.min(x, x2 ?? x) - L) / CG), a1 = Math.floor((Math.max(x, x2 ?? x) + L) / CG), b0 = Math.floor((Math.min(z, z2 ?? z) - L) / CG), b1 = Math.floor((Math.max(z, z2 ?? z) + L) / CG); for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) { if (s && segD(c, (a + .5) * CG, (b + .5) * CG) > L + CG * .71) continue; const k = (a + 4e4) * 1e5 + b + 4e4, g = this.cgrid.get(k); g ? g.push(c) : this.cgrid.set(k, [c]); } }
+    if (c) { if (c.dep > 4000) return; c.dep += dep * .9; c.R = Math.min(c.R * 1.012, c.R0 * 1.8); if (c.R * 1.75 > c.L) this.reg(c, c.R * 2.2); } // 同じ場所を撃つほど深くなる
+    else { c = { x, z, R, R0: R, dep, s, x2, z2, p: Math.random() * 6.3, q: Math.random() * 6.3 }; this.craters.push(c); this.reg(c, R * 1.75); }
     for (const t of this.tiles.values()) if (t.mesh && t.z > 13) this.patch(t, [c]);
+  }
+  reg(c, L) { // 影響する範囲を格子に登録する。穴が広がったら登録し直す
+    const { x, z, x2, z2, s } = c, again = c.L > 0; c.L = L; const a0 = Math.floor((Math.min(x, x2 ?? x) - L) / CG), a1 = Math.floor((Math.max(x, x2 ?? x) + L) / CG), b0 = Math.floor((Math.min(z, z2 ?? z) - L) / CG), b1 = Math.floor((Math.max(z, z2 ?? z) + L) / CG);
+    for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) { if (s && segD(c, (a + .5) * CG, (b + .5) * CG) > L + CG * .71) continue; const k = (a + 4e4) * 1e5 + b + 4e4, g = this.cgrid.get(k); if (!g) this.cgrid.set(k, [c]); else if (!again || !g.includes(c)) g.push(c); }
   }
   off(x, z) { // 凹みの深さ。this.dm に土の露出度を返す
     this.dm = 0; const L = this.cgrid.get(ckey(x, z)); if (!L) return 0; let s = 0, tr = 0, dm = 0;
     for (const c of L) {
       let q = segD(c, x, z) / c.R; if (q >= 1.75) continue; if (c.s) { if (q < 1) tr = Math.min(tr, -c.dep * Math.min(1, (1 - q) * 1.7)); dm = Math.max(dm, q < .75 ? 1 : Math.max(0, 1.15 - q) * 1.4); continue; }
-      const a = Math.atan2(z - c.z, x - c.x); q /= .88 + .07 * Math.sin(a * 3 + c.p) + .05 * Math.sin(a * 7 + c.q); if (q >= 1.75) continue; const u = Math.max(0, 1 - q * q), e = (q - 1.06) / .24; s += -c.dep * u * (.55 + .45 * u) + Math.min(1.5, c.dep * .2) * Math.exp(-e * e) * Math.min(1, (1.75 - q) * 4); dm = Math.max(dm, Math.min(1, (1.7 - q) * 1.35));
+      const a = Math.atan2(z - c.z, x - c.x); q /= .88 + .07 * Math.sin(a * 3 + c.p) + .05 * Math.sin(a * 7 + c.q); if (q >= 1.75) continue; const asp = c.dep / c.R, u = asp > .5 ? Math.max(0, 1 - q ** (2 + Math.min(6, (asp - .5) * 2.4))) : Math.max(0, 1 - q * q), e = (q - 1.06) / .24; s += -c.dep * u * (.55 + .45 * u) + Math.min(1.5, c.dep * .2) * Math.exp(-e * e) * Math.min(1, (1.75 - q) * 4); dm = Math.max(dm, Math.min(1, (1.7 - q) * 1.35));
     }
-    this.dm = dm; if (s < 0) s = -70 * (1 - Math.exp(s / 70)); return Math.min(s, 2.4) + tr;
+    this.dm = s < -20 ? 1 + (-s - 20) / 1000 : dm; if (s < -6000) s = -6000; return Math.min(s, 2.4) + tr;
   }
   patch(t, C) {
     const st = t.size / N, n = 8, V = n + 1, vn = V * V, set = new Set(), g0 = t.mesh.geometry, P0 = g0.attributes, h = t.hs;
     for (const c of C) { const L = c.R * 1.75, m = L + st * .71, lo = (v, w, o) => Math.max(0, Math.floor((Math.min(v, w ?? v) - L - o) / st)), hi = (v, w, o) => Math.min(N - 1, Math.floor((Math.max(v, w ?? v) + L - o) / st)); for (let j = lo(c.z, c.z2, t.z0), j1 = hi(c.z, c.z2, t.z0); j <= j1; j++) for (let i = lo(c.x, c.x2, t.x0), i1 = hi(c.x, c.x2, t.x0); i <= i1; i++) if (segD(c, t.x0 + (i + .5) * st, t.z0 + (j + .5) * st) < m) set.add(j * N + i); }
     if (!set.size) return; if (!t.slot) { t.slot = new Map(); t.cap = 0; g0.setIndex(gIdx.clone()); } const ix = g0.index; let fresh = 0;
-    for (const p of set) if (!t.slot.has(p)) { t.slot.set(p, t.slot.size); ix.array.fill(0, p * 6, p * 6 + 6); fresh = 1; } if (fresh) ix.needsUpdate = true;
+    for (const p of set) if (!t.slot.has(p)) { t.slot.set(p, t.slot.size); ix.array.fill(0, p * 6, p * 6 + 6); fresh = 1; const j = p / N | 0, i = p % N, cut = (s, k) => { const o = (N * N + s * N + k) * 6; ix.array.fill(0, o, o + 6); }; if (!j) cut(0, i); if (i === N - 1) cut(1, j); if (j === N - 1) cut(2, N - 1 - i); if (!i) cut(3, N - 1 - j); } // 継ぎ目隠しの縁も、穴にかかる所は消す if (fresh) ix.needsUpdate = true;
     if (t.slot.size > t.cap) { // 容量を倍にして作り直す
       const cap = t.cap = Math.max(24, t.slot.size, t.cap * 2), g = new THREE.BufferGeometry(), o = t.pm?.geometry; for (const [k, s, T, nm] of [['position', 3, Float32Array], ['normal', 3, Float32Array], ['aUv', 2, Float32Array], ['aDm', 1, Float32Array]]) { const a = new T(cap * vn * s); if (o) a.set(o.attributes[k].array); g.setAttribute(k, new THREE.BufferAttribute(a, s, nm)); }
       const I = new Uint32Array(cap * n * n * 6); let q = 0; for (let s = 0; s < cap; s++) for (let b = 0; b < n; b++) for (let a = 0; a < n; a++) { const p = s * vn + b * V + a; I[q++] = p; I[q++] = p + V; I[q++] = p + 1; I[q++] = p + 1; I[q++] = p + V; I[q++] = p + V + 1; } g.setIndex(new THREE.BufferAttribute(I, 1));
@@ -190,10 +195,22 @@ export class World {
     }
     for (const k in A) A[k].needsUpdate = true; t.pm.geometry.setDrawRange(0, t.slot.size * n * n * 6);
   }
+  bedMesh(t) { // 海底。海の中にいるときだけ描く
+    t.mesh.material.side = THREE.DoubleSide; const P = new Float32Array(M * M * 3), I = [], b = t.bed, e = t.size / N; for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const n = j * M + i; P[n * 3] = i * e; P[n * 3 + 1] = b[n]; P[n * 3 + 2] = j * e; if (i < N && j < N && Math.min(b[n], b[n + 1], b[n + M], b[n + M + 1]) < -.6) I.push(n, n + M, n + 1, n + 1, n + M, n + M + 1); }
+    if (!I.length) { t.bed = null; return; } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setIndex(I); g.computeVertexNormals(); t.bm = new THREE.Mesh(g, bedMat); t.bm.receiveShadow = true; t.bm.visible = U.uUnder.value > 0; t.mesh.add(t.bm);
+  }
+  bed(x, z) { // 海なら海底の高さ、それ以外は null
+    const mx = this.ox + x / this.k, my = this.oy + z / this.k; for (let q = 16; q >= 9; q--) { const n = 2 ** q, a = mx * n, b = my * n, i = Math.floor(a), j = Math.floor(b), t = this.tiles.get(tkey(q, i, j)); if (!t || !t.hs) continue; if (!t.bed) return null; const u = (a - i) * N, v = (b - j) * N, I = Math.min(N - 1, u | 0), J = Math.min(N - 1, v | 0), f = u - I, g = v - J, h = t.bed, p = J * M + I; if (Math.max(h[p], h[p + 1], h[p + M], h[p + M + 1]) > -.6) return null; return f + g < 1 ? h[p] + (h[p + 1] - h[p]) * f + (h[p + M] - h[p]) * g : h[p + M + 1] + (h[p + M] - h[p + M + 1]) * (1 - f) + (h[p + 1] - h[p + M + 1]) * (1 - g); } return null;
+  }
+  floor(x, y, z) { if (y < -.3) { const b = this.bed(x, z); if (b !== null) return b; } return this.heightAt(x, z); } // その高さから見た足元
   wet(x, z) { // 地面の絵の色から水面かどうかを調べる
     const mx = this.ox + x / this.k, my = this.oy + z / this.k; for (let q = 16; q >= 12; q--) { const n = 2 ** q, a = mx * n, b = my * n, t = this.tiles.get(tkey(q, Math.floor(a), Math.floor(b))); if (!t?.mesh) continue; if (!t.wet) { const c = this.wc ||= new OffscreenCanvas(128, 128).getContext('2d', { willReadFrequently: true }); c.drawImage(t.map.image, 0, 0, 128, 128); const d = c.getImageData(0, 0, 128, 128).data, o = t.wet = new Uint8Array(16384), l = v => (v / 255) ** 2.2; for (let i = 0; i < 16384; i++) o[i] = +(l(d[i * 4 + 2]) - Math.max(l(d[i * 4]), l(d[i * 4 + 1])) * 1.25 > .25); } return !!t.wet[(((b - Math.floor(b)) * 128) | 0) * 128 + (((a - Math.floor(a)) * 128) | 0)]; } return false;
   }
-  groundRay(o, d, T) { let t = 0, pt = 0; while (t < T) { const h = o.y + d.y * t - this.heightAt(o.x + d.x * t, o.z + d.z * t); if (h < 0) { let a = pt, b = t; for (let q = 0; q < 12; q++) { const m = (a + b) / 2; o.y + d.y * m < this.heightAt(o.x + d.x * m, o.z + d.z * m) ? b = m : a = m; } return b; } pt = t; t += Math.max(1.5, h * .6, t * .01); if (d.y > 0 && h > 3000) break; } return T; }
+  groundRay(o, d, T) {
+    if (o.y < -.3 && this.bed(o.x, o.z) !== null) { // 海中から：海底か、海面か、岸に当たるまで
+      for (let t = 0, p = 0; t < T; p = t, t += Math.max(.6, Math.min(12, t * .02 + .6))) { const y = o.y + d.y * t; if (y > 0) return T; const b = this.bed(o.x + d.x * t, o.z + d.z * t); if (b === null || y < b) return p; } return T;
+    }
+    const dh = Math.hypot(d.x, d.z), hole = this.cgrid.size > 0; let t = 0, pt = 0; while (t < T) { const X = o.x + d.x * t, Z = o.z + d.z * t, g0 = this.base(X, Z), cut = hole ? this.off(X, Z) : 0, h = o.y + d.y * t - g0 - cut; if (h < 0) { let a = pt, b = t; for (let q = 0; q < 12; q++) { const m = (a + b) / 2; o.y + d.y * m < this.heightAt(o.x + d.x * m, o.z + d.z * m) ? b = m : a = m; } return b; } pt = t; const hb = h + cut; t += cut < -4 && hb < 6 ? Math.max(.5, Math.min(h * .6, 1.2 / (dh + .02))) : Math.max(1.5, Math.min(h, hb > 0 ? hb : 1) * .6, t * .01); /* 穴の中は壁を突き抜けないよう細かく進む */ if (d.y > 0 && h > 3000) break; } return T; }
 
   heightAt(x, z) { const h = this.base(x, z); return this.cgrid.size ? h + this.off(x, z) : h; }
   base(x, z) {

@@ -3,10 +3,10 @@ import * as THREE from '../vendor/three.module.min.js';
 export const U = { // 全マテリアル共有のユニフォーム
   uSun: { value: new THREE.Vector3(0, 1, 0) }, uTime: { value: 0 }, uNight: { value: 0 }, uCloud: { value: .48 },
   uFog: { value: 1 / 15000 }, uSnow: { value: 3000 }, uFlashP: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 1)) }, uFlashC: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
-  uGround: { value: 0 }
+  uGround: { value: 0 }, uUnder: { value: 0 } // uUnder: 海中にいるときのカメラの深さ
 };
 export const COMMON = /* glsl */`
-uniform vec3 uSun; uniform float uTime,uNight,uFog,uSnow,uCloud,uGround;
+uniform vec3 uSun; uniform float uTime,uNight,uFog,uSnow,uCloud,uGround,uUnder;
 float h12(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h12(i),h12(i+vec2(1,0)),f.x),mix(h12(i+vec2(0,1)),h12(i+vec2(1,1)),f.x),f.y); }
 vec3 skyCol(vec3 d){
@@ -19,8 +19,10 @@ vec3 skyCol(vec3 d){
   c+=mix(vec3(1.,.5,.2),vec3(1.,.9,.7),day)*(pow(sd,6.)*.16+pow(sd,48.)*.35)*smoothstep(-.2,.05,sy);
   return c;
 }
+vec3 seaCol(vec3 v){ float day=smoothstep(-.1,.25,uSun.y); return mix(vec3(.004,.014,.03),vec3(.03,.27,.36),day)*exp(-uUnder*vec3(.045,.0135,.0095))*(.5+.75*smoothstep(-.6,1.,v.y))+vec3(.0008,.003,.006); }
 vec3 atmos(vec3 c,vec3 w){
   vec3 v=w-cameraPosition; float d=length(v); v/=d;
+  if(uUnder>0.){ float dep=max(-w.y,0.); vec3 L=max(exp(-dep*vec3(.045,.013,.0095)),vec3(.62,.78,.85)*exp(-d*.018)*smoothstep(10.,70.,uUnder)); return mix(seaCol(v),c*L,exp(-d*vec3(.026,.0135,.0115))); } // 深いほど暗く青く。深海では手元の明かりだけが頼り
   float b=exp(-max(cameraPosition.y-uGround,0.)/5000.);
   float f=1.-exp(-pow(d*uFog*b,1.15)); vec3 q=normalize(vec3(v.x,max(v.y,.0)*.6+.02,v.z));
   return mix(c,skyCol(q),clamp(f,0.,1.));
@@ -131,6 +133,10 @@ export function groundMat(map, glow, uni) {
     head: `uniform sampler2D tMap,tGlow; varying vec2 vU; varying float vDm;
     float wv(vec2 p,float t){ return vn(p*.12+t*.35)*1.6+vn(p*.33-t*.5)*.7+vn(p.yx*.9+t*.9)*.28; }`,
     body: `
+    if(uUnder>0.){ if(vWP.y<-.06) discard; // 海面を下から見上げる
+      float e=.6, a=wv(vWP.xz,uTime); vec2 wn=vec2(a-wv(vWP.xz+vec2(e,0.),uTime),a-wv(vWP.xz+vec2(0.,e),uTime)); float up=clamp(-V.y+dot(wn,V.xz)*.35+(a-1.3)*.07,0.,1.), win=smoothstep(.60,.80,up); vec3 r=vec3(-V.x,max(.25,-V.y),-V.z);
+      diffuseColor.rgb=vec3(0.); totalEmissiveRadiance+=mix(seaCol(-V)*(1.+.5*a*.4),skyCol(normalize(r))*vec3(.75,1.05,1.1)*1.25+pow(max(dot(-V,uSun),0.),40.)*3.,win); 
+    } else {
     vec3 c=texture2D(tMap,vU).rgb; float gl=texture2D(tGlow,vU).r; float dist=length(cameraPosition-vWP);
     float water=smoothstep(.12,.5,c.b-max(c.r,c.g)*1.25);
     float n1=vn(vWP.xz*.9), n2=vn(vWP.xz*.07), n3=vn(vWP.xz*.011), n4=vn(vWP.xz*5.); float near=exp(-dist/90.);
@@ -139,9 +145,11 @@ export function groundMat(map, glow, uni) {
     float slope=1.-N.y; float rk=smoothstep(.22,.42,slope+n2*.08); vec3 rock=mix(vec3(.16,.135,.115),vec3(.34,.30,.26),vn(vec2(vWP.y*.09+n2*3.,n3*4.)))*(.75+.5*n1);
     c=mix(c,rock,rk*(1.-water));
     float sn=smoothstep(uSnow-150.,uSnow+350.,vWP.y+(n2-.5)*90.+(n1-.5)*70.+(n3-.5)*420.)*smoothstep(.62,.32,slope); c=mix(c,vec3(.86,.90,.96),sn*(1.-water*.6));
-    if(vDm>.01){ float k=smoothstep(.12,.55,vDm+(n1-.5)*.3+(n4-.5)*.18), st=vn(vec2(vWP.y*2.2+n1,n2*5.)); vec3 soil=mix(vec3(.055,.043,.034),vec3(.21,.155,.105),n1*.55+st*.35)*(.75+.5*n4); c=mix(c,soil*mix(1.,.42,smoothstep(.75,1.,vDm)*(1.-n1*.5)),k); gl*=1.-k; }
-    vec3 emi=vec3(0.);
-    if(water>.01){
+    vec3 emi0=vec3(0.); if(vDm>.01){ float k=smoothstep(.12,.55,vDm+(n1-.5)*.3+(n4-.5)*.18), st=vn(vec2(vWP.y*2.2+n1,n2*5.)); vec3 soil=mix(vec3(.055,.043,.034),vec3(.21,.155,.105),n1*.55+st*.35)*(.75+.5*n4); float dp=max(vDm-1.,0.)*1000.; if(dp>0.){ float w=vWP.y*.16+n2*2.5+n1*.7, id=floor(w), f=fract(w); vec3 ly=mix(vec3(.13,.095,.07),vec3(.36,.30,.24),h12(vec2(id,7.)))*mix(vec3(1.1,.92,.8),vec3(.85,.95,1.08),h12(vec2(id,3.))); ly*=(.65+.5*n4)*(1.-.45*smoothstep(.12,.0,f)); soil=mix(soil,ly,smoothstep(0.,14.,dp)); soil*=mix(1.,.42,smoothstep(20.,260.,dp)); // 地層
+        float mg=smoothstep(520.,1100.,dp), cr=pow(1.-abs(vn(vec2(vWP.x+vWP.z,vWP.y)*.16+n1)-.5)*2.,7.); emi0+=vec3(2.6,.52,.07)*cr*mg+vec3(.32,.04,.008)*mg; } // 深部は溶岩の割れ目
+      c=mix(c,soil*mix(1.,mix(.42,.8,smoothstep(0.,20.,dp)),smoothstep(.75,1.,vDm)*(1.-n1*.5)),k); gl*=1.-k; }
+    vec3 emi=emi0;
+    if(water>.01&&vDm<1.){
       float e=.6, fdw=exp(-dist/900.), a=wv(vWP.xz,uTime); vec3 wn=normalize(vec3(a-wv(vWP.xz+vec2(e,0.),uTime),e*7./(.12+fdw),a-wv(vWP.xz+vec2(0.,e),uTime)));
       vec3 R=reflect(-V,wn); R.y=abs(R.y); float fr=.03+.97*pow(1.-max(dot(V,wn),0.),5.);
       float day=smoothstep(-.1,.25,uSun.y); vec3 deep=mix(vec3(.004,.01,.02),vec3(.012,.085,.12),day);
@@ -150,18 +158,23 @@ export function groundMat(map, glow, uni) {
     }
     vec2 lp=vWP.xz/26.; float spot=exp(-dot(fract(lp)-.5,fract(lp)-.5)*9.); 
     emi+=(1.-water)*gl*uNight*vec3(1.,.55,.22)*(dist<2500.?mix(.24+.75*spot*spot,.6,smoothstep(700.,2500.,dist)):.6)*(.35+c*4.);
-    diffuseColor.rgb=c; totalEmissiveRadiance+=emi;`
+    diffuseColor.rgb=c; totalEmissiveRadiance+=emi; }`
   });
 }
 
 export const simple = (opt = {}, body = '', key = 'simple') => patch(new THREE.MeshLambertMaterial(opt), { key, body });
+
+export const bedMat = patch(new THREE.MeshLambertMaterial(), { key: 'bed', body: `
+  float n1=vn(vWP.xz*.35), n2=vn(vWP.xz*.045), n3=vn(vWP.xz*3.1), dep=max(-vWP.y,0.); float rip=sin(vWP.x*1.7+vn(vWP.xz*.5)*7.+vWP.z*.6)*.5+.5;
+  vec3 c=mix(vec3(.52,.44,.30),vec3(.36,.33,.26),n2)*(.78+.16*rip+.2*n3); float rk=smoothstep(.18,.42,(1.-N.y)*1.4+(n2-.55)*.5+(n1-.5)*.3); c=mix(c,vec3(.16,.155,.15)*(.6+.7*n1+.3*n3),rk); c=mix(c,vec3(.16,.22,.09),smoothstep(.6,.8,vn(vWP.xz*.09+31.))*.55*smoothstep(70.,20.,dep));
+  vec2 q=vWP.xz*.42; float t=uTime*.7, a=vn(q+vec2(t,-t*.6)), b=vn(q*1.7-vec2(t*.8,t*.5)); float ca=pow(1.-abs(a-b),14.); diffuseColor.rgb=c*(1.+ca*1.7*exp(-dep*.045)*smoothstep(0.,.3,uSun.y)*N.y); // 海面からの光の網`});
 
 export const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, depthTest: true, uniforms: U,
   vertexShader: 'varying vec3 vD; void main(){ vD=position; vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.); gl_Position=p.xyww; }',
   fragmentShader: COMMON + `varying vec3 vD;
   float fbm(vec2 p){ float a=.5,s=0.; mat2 m=mat2(1.6,1.2,-1.2,1.6); for(int i=0;i<5;i++){ s+=a*vn(p); p=m*p; a*=.5; } return s; }
-  void main(){ vec3 d=normalize(vD); vec3 c=skyCol(d); float day=smoothstep(-.12,.22,uSun.y), up=smoothstep(-.05,.02,uSun.y);
+  void main(){ vec3 d=normalize(vD); if(uUnder>0.){ gl_FragColor=vec4(seaCol(d),1.); return; } vec3 c=skyCol(d); float day=smoothstep(-.12,.22,uSun.y), up=smoothstep(-.05,.02,uSun.y);
     float sd=dot(d,uSun);
     if(d.y>0.){ // 星と月
       vec2 gp=d.xz/(1.+d.y)*330., g=floor(gp); float s=h12(g)*(1.-step(.16,length(fract(gp)-.5))); c+=uNight*step(.9965,s)*vec3(.9,.95,1.)*(s-.9965)*280.*(.6+.4*sin(uTime*2.+s*900.))*smoothstep(0.,.2,d.y);
