@@ -8,23 +8,23 @@ import { inPoly } from './meshbuf.js';
 
 const R = Math.random, V3 = THREE.Vector3, W = [1, 1, 1], clamp = THREE.MathUtils.clamp, PW = .72;
 /* 入口：板 1 枚の奥に、視線の向きから計算した部屋を暗く描く */
-const DW = 1.7, DH = 2.35, dg = (() => { const P = [], K = [], q = (x0, y0, x1, y1, z, k) => { for (const [x, y] of [[x0, y0], [x1, y0], [x1, y1], [x0, y0], [x1, y1], [x0, y1]]) { P.push(x, y, z); K.push(k); } }; q(-DW / 2, 0, DW / 2, DH, .17, 1); const g = new THREE.BufferGeometry(), b = (x, y, z, w, h, d) => { const e = new THREE.BoxGeometry(w, h, d).toNonIndexed().translate(x, y, z); P.push(...e.attributes.position.array); for (let i = 0; i < 36; i++) K.push(0); return e.attributes.normal.array; }; const N = [...Array(6)].flatMap(() => [0, 0, 1]); N.push(...b(-DW / 2 - .08, DH / 2, .1, .16, DH + .12, .34), ...b(DW / 2 + .08, DH / 2, .1, .16, DH + .12, .34), ...b(0, DH + .1, .1, DW + .32, .2, .38), ...b(0, .03, .34, DW + .1, .06, .55)); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(P.length / 3 * 2), 2)); g.setAttribute('aK', new THREE.Float32BufferAttribute(K, 1)); return g; })();
+const DW = 3, DH = 2.6, dg = (() => { const P = [], K = [], q = (x0, y0, x1, y1, z, k) => { for (const [x, y] of [[x0, y0], [x1, y0], [x1, y1], [x0, y0], [x1, y1], [x0, y1]]) { P.push(x, y, z); K.push(k); } }; q(-DW / 2, 0, DW / 2, DH, .17, 1); const g = new THREE.BufferGeometry(), b = (x, y, z, w, h, d) => { const e = new THREE.BoxGeometry(w, h, d).toNonIndexed().translate(x, y, z); P.push(...e.attributes.position.array); for (let i = 0; i < 36; i++) K.push(0); return e.attributes.normal.array; }; const N = [...Array(6)].flatMap(() => [0, 0, 1]); N.push(...b(-DW / 2 - .08, DH / 2, .1, .16, DH + .12, .34), ...b(DW / 2 + .08, DH / 2, .1, .16, DH + .12, .34), ...b(0, DH + .1, .1, DW + .32, .2, .38), ...b(0, .03, .34, DW + .1, .06, .55)); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(P.length / 3 * 2), 2)); g.setAttribute('aK', new THREE.Float32BufferAttribute(K, 1)); return g; })();
 const dm = new THREE.MeshLambertMaterial(); dm.userData.uniforms = { uClR: uR };
 const doorMat = patch(dm, {
   key: 'door', vHead: 'attribute float aK; attribute vec4 iR; varying vec4 vR; varying vec3 vD,vTx,vNz; uniform float uClR;', vMain: 'vD=vec3(position.xy,aK); vR=iR; vTx=normalize(mat3(modelMatrix*instanceMatrix)*vec3(1.,0.,0.)); vNz=normalize(mat3(modelMatrix*instanceMatrix)*vec3(0.,0.,1.));',
   vPos: 'vec3 ic=(modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.)).xyz; transformed*=1.-smoothstep(uClR*.84,uClR,distance(ic.xz,cameraPosition.xz));', head: 'varying vec4 vR; varying vec3 vD,vTx,vNz;',
   body: `vec3 fc=vR.rgb; diffuseColor.rgb=fc;
   if(vD.z>.5){ vec3 d=vec3(dot(-V,vTx),-V.y,max(dot(V,vNz),.05)), p=vec3(vD.xy,0.); float dep=6.5, sd=vR.a;
-    vec3 s=vec3(d.x>0.?2.4:-2.4,d.y>0.?2.9:0.,dep), tt=(s-p)/(sign(d)*max(abs(d),1e-4)); float t=min(tt.x,min(tt.y,tt.z)); vec3 q=p+d*t; vec3 c;
+    vec3 s=vec3(d.x>0.?3.2:-3.2,d.y>0.?3.1:0.,dep), tt=(s-p)/(sign(d)*max(abs(d),1e-4)); float t=min(tt.x,min(tt.y,tt.z)); vec3 q=p+d*t; vec3 c;
     if(t==tt.y) c=d.y<0.?mix(vec3(.30,.22,.15),vec3(.22,.21,.20),step(.5,sd))*(.75+.4*step(.5,fract(q.x*1.4+floor(q.z*1.2)*.5))):vec3(.34,.32,.29)*(1.+4.*step(abs(q.x),.35)*step(.7,fract(q.z*.5)));
     else if(t==tt.x) c=mix(vec3(.42,.36,.28),fc,.3)*(.7+.5*step(.3,h12(floor(vec2(q.z*2.2,q.y*2.4))+sd*37.))); else c=vec3(.30,.25,.20)*(.5+.9*h12(floor(vec2(q.x*3.,q.y*2.6))+sd*91.));
     for(int i=2;i>=0;i--){ float z=1.5+float(i)*1.5, tz=z/d.z; if(tz<t){ vec2 a=(p+d*tz).xy; float n=floor(a.x/.62), h=h12(vec2(n,float(i)+sd*53.)), x=fract(a.x/.62)-.5; float m;
       if(h<.24){ m=max(step(length(vec2(x*.62,a.y-1.58)),.125),step(abs(x)*.62,.21-.05*step(a.y,.8))*step(a.y,1.42)); } else m=step(a.y,h<.6?.55+h*1.1:0.)*step(abs(x),.46);
       if(m>.5){ vec3 o=.5+.5*cos(6.28*(h*5.+vec3(0.,.33,.67))); c=mix(vec3(dot(o,vec3(.33))),o,.38)*.36*(.6+.6*step(.3,fract(a.y*3.))); t=tz; q=p+d*tz; } } }
-    float k=exp(-q.z*.42); vec3 lit=mix(vec3(.62),vec3(.05),uNight)*k*k+vec3(1.,.72,.42)*mix(.05,.55,uNight)*(.25+.75*exp(-dot(q-vec3(0.,2.5,2.4),q-vec3(0.,2.5,2.4))*.16)); diffuseColor.rgb=vec3(0.); totalEmissiveRadiance+=c*lit; }
+    float k=exp(-q.z*.62); vec3 lit=mix(vec3(.19),vec3(.015),uNight)*k*k+vec3(1.,.72,.42)*mix(.004,.085,uNight)*k*(.25+.75*exp(-dot(q-vec3(0.,2.5,2.4),q-vec3(0.,2.5,2.4))*.16)); diffuseColor.rgb=vec3(0.); totalEmissiveRadiance+=c*lit; }
   else diffuseColor.rgb*=.8+.3*vn(vWP.xy*9.);`
 });
-export const DOOR = { id: '入口', n: 420, sign: 1, mat: doorMat, g: dg, r: 1.2, h: 2.4 };
+export const DOOR = { id: '入口', n: 420, sign: 1, mat: doorMat, g: dg, r: 1.9, h: 2.7 };
 export const doorCol = { ja: [.32, .2, .1], ko: [.24, .2, .18], zh: [.42, .05, .03], sea: [.2, .34, .3], in: [.1, .3, .45], ar: [.12, .32, .34], af: [.5, .28, .08], la: [.62, .2, .3], and: [.1, .25, .5], med: [.12, .28, .2], eu: [.1, .16, .14], north: [.4, .06, .05], gb: [.05, .1, .22], us: [.55, .54, .5], aus: [.3, .42, .44], cy: [.24, .14, .08] };
 
 /* 室内の壁・床・天井 */
