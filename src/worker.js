@@ -245,6 +245,17 @@ function glow(c, res, z, x, y, V, k) {
 }
 
 const cvs = {}, ctxOf = (n, r) => { const e = cvs[n + r] ||= (() => { const c = new OffscreenCanvas(r, r); return [c, c.getContext('2d', { willReadFrequently: n === 'mask' })]; })(); return e; };
+/* 水面の細かい地図（128×128）と水底。海・湖・川のどれでも、岸から少しずつ深くなる */
+const WM = 128;
+async function water(V, z, x, y, k, sea, hs) {
+  if (z < 10) return [null, null]; const F = (V.water || []).filter(f => f.type === 3 && f.p.brunnel !== 'tunnel'), L = (V.waterway || []).filter(f => f.type === 2 && f.p.class === 'river' && f.p.brunnel !== 'tunnel'); if (!F.length && !L.length) return [null, null];
+  const [zz, xx, yy, d] = source(z, x, y), [, q] = ctxOf('mask', WM), m = EXT / (k / 2 ** zz), px = EXT / (WM * 2 ** d); q.setTransform(1, 0, 0, 1, 0, 0); q.fillStyle = '#000'; q.fillRect(0, 0, WM, WM); q.save(); view(q, WM, z, x, y, zz, xx, yy, d); q.fillStyle = '#fff'; for (const f of F) { pathOf(q, f, 1); q.fill(); } q.lineCap = 'round'; lines(q, L, Math.max(8 * m, px * .8), '#fff'); q.restore();
+  const D = q.getImageData(0, 0, WM, WM).data, wm = new Uint8Array(WM * WM), S = new Int32Array((WM + 1) ** 2); let any = 0; for (let j = 0; j < WM; j++) for (let i = 0, r = 0; i < WM; i++) { const v = +(D[(j * WM + i) * 4] > 127); any |= v; wm[j * WM + i] = v; r += v; S[(j + 1) * (WM + 1) + i + 1] = S[j * (WM + 1) + i + 1] + r; } if (!any) return [null, null];
+  const M = N + 1, bed = new Float32Array(M * M), cl = v => Math.max(0, Math.min(WM, Math.round(v))), cov = (u, v, r) => { const a = cl(u - r), b = cl(u + r), c = cl(v - r), e = cl(v + r), n = (b - a) * (e - c); return n ? (S[e * (WM + 1) + b] - S[c * (WM + 1) + b] - S[e * (WM + 1) + a] + S[c * (WM + 1) + a]) / n : 0; };
+  const Q = 256 * 2 ** (10 - z), a0 = x * Q - .5, b0 = y * Q - .5, H = sea ? await ready(10, a0 - 2, b0 - 2, a0 + Q + 2, b0 + Q + 2, true) : null, far = Math.max(3, Math.min(20, 45 / (k / 2 ** z / WM)));
+  for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const n = j * M + i, u = i / N * WM, v = j / N * WM; if (!cov(u, v, 3)) { bed[n] = hs[n] - .2; continue; } const X = a0 + i / N * Q, Y = b0 + j / N * Q, w = Math.sin(X * 2.1 + Math.sin(Y * 1.3) * 2) * Math.sin(Y * 1.7 + 1) * 1.6 + Math.sin(X * 7.3 + Y * 3.1) * Math.sin(Y * 8.9 - X * 2.2) * .9, c = cov(u, v, far), t = Math.max(0, (c - .45) / .55), deep = (sea && sea[n * 4] > 128 ? Math.max(-H(X, Y), 7) : 6.5) + w; bed[n] = hs[n] - (2.6 + Math.max(0, deep - 2.6) * t * t); }
+  return [bed, wm];
+}
 async function ground({ z, x, y, k, res }) {
   const [zs, xs, ys] = source(z, x, y), dz = Math.min(12, Math.max(0, z - 2)), sc = 256 * 2 ** (dz - z);
   const X0 = x * sc - .5, Y0 = y * sc - .5;
@@ -258,10 +269,6 @@ async function ground({ z, x, y, k, res }) {
     const [, q] = ctxOf('mask', M); const [zz, xx, yy, d] = source(z, x, y);
     q.setTransform(1, 0, 0, 1, 0, 0); q.fillStyle = '#000'; q.fillRect(0, 0, M, M); view(q, M, z, x, y, zz, xx, yy, d); q.fillStyle = '#fff';
     for (const f of oc) { pathOf(q, f, 1); q.fill(); } sea = q.getImageData(0, 0, M, M).data;
-  }
-  let bed = null; if (sea) { // 海底：細かい標高データは海が 0 なので、世界中の水深が入っている縮尺 10 の値を使う
-    const Q = 256 * 2 ** (10 - z), a0 = x * Q - .5, b0 = y * Q - .5, D = await ready(10, a0 - 2, b0 - 2, a0 + Q + 2, b0 + Q + 2, true); bed = new Float32Array(M * M);
-    for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const n = j * M + i, X = a0 + i / N * Q, Y = b0 + j / N * Q, w = Math.sin(X * 2.1 + Math.sin(Y * 1.3) * 2) * Math.sin(Y * 1.7 + 1) * 1.6 + Math.sin(X * 7.3 + Y * 3.1) * Math.sin(Y * 8.9 - X * 2.2) * .9; bed[n] = sea[n * 4] > 128 ? Math.min(D(X, Y), -5) + w : -.2; }
   }
   const size = k / 2 ** z, st = size / N, hs = new Float32Array(M * M), nv = M * M + 4 * M;
   const pos = new Float32Array(nv * 3), nor = new Int8Array(nv * 4), uv = new Float32Array(nv * 2);
@@ -283,7 +290,8 @@ async function ground({ z, x, y, k, res }) {
     for (let a = 0; a < 3; a++) pos[q * 3 + a] = pos[n * 3 + a]; pos[q * 3 + 1] -= drop;
     for (let a = 0; a < 4; a++) nor[q * 4 + a] = nor[n * 4 + a]; uv[q * 2] = uv[n * 2]; uv[q * 2 + 1] = uv[n * 2 + 1]; q++;
   }
-  return [{ bmp, gl, hs, bed, pos, nor, uv, places: z >= 10 ? places(V, zs, xs, ys) : [] }, [...(bed ? [bed.buffer] : []), bmp, gl, hs.buffer, pos.buffer, nor.buffer, uv.buffer]];
+  const [bed, wm] = await water(V, z, x, y, k, sea, hs);
+  return [{ bmp, gl, hs, bed, wm, pos, nor, uv, places: z >= 10 ? places(V, zs, xs, ys) : [] }, [...(bed ? [bed.buffer, wm.buffer] : []), bmp, gl, hs.buffer, pos.buffer, nor.buffer, uv.buffer]];
 }
 function places(V, z, x, y) {
   const n = 2 ** z, o = [];

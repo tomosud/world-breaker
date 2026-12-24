@@ -116,7 +116,7 @@ export class World {
     try { r = await this.pool.call(w, { op: 'ground', z, x: ((x % n) + n) % n, y, k: this.k, res: z >= 16 ? 1024 : 512 }); } catch (e) { console.warn('ground', z, x, y, e.message); setTimeout(() => { if (this.tiles.get(key) === t) this.tiles.delete(key); }, 4000); return; }
     if (ep !== this.epoch) { r.bmp.close(); r.gl.close(); return; }
     this.install.push(() => {
-      if (ep !== this.epoch) return; t.busy = false; t.hs = r.hs; t.bed = r.bed; const g = new THREE.BufferGeometry(); g.setIndex(gIdx);
+      if (ep !== this.epoch) return; t.busy = false; t.hs = r.hs; t.bed = r.bed; t.wm = r.wm; const g = new THREE.BufferGeometry(); g.setIndex(gIdx);
       g.setAttribute('position', new THREE.BufferAttribute(r.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(r.nor, 4, true)); g.setAttribute('aUv', new THREE.BufferAttribute(r.uv, 2));
       const T = b => { const q = new THREE.Texture(b); q.flipY = false; q.generateMipmaps = true; q.minFilter = THREE.LinearMipmapLinearFilter; q.needsUpdate = true; return q; };
       t.map = T(r.bmp); t.map.colorSpace = THREE.SRGBColorSpace; t.map.anisotropy = 8; t.glow = T(r.gl); t.mesh = new THREE.Mesh(g, groundMat(t.map, t.glow)); t.size = this.k / n; t.x0 = (x / n - this.ox) * this.k; t.z0 = (y / n - this.oy) * this.k;
@@ -196,19 +196,20 @@ export class World {
     for (const k in A) A[k].needsUpdate = true; t.pm.geometry.setDrawRange(0, t.slot.size * n * n * 6);
   }
   bedMesh(t) { // 海底。海の中にいるときだけ描く
-    t.mesh.material.side = THREE.DoubleSide; const P = new Float32Array(M * M * 3), I = [], b = t.bed, e = t.size / N; for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const n = j * M + i; P[n * 3] = i * e; P[n * 3 + 1] = b[n]; P[n * 3 + 2] = j * e; if (i < N && j < N && Math.min(b[n], b[n + 1], b[n + M], b[n + M + 1]) < -.6) I.push(n, n + M, n + 1, n + 1, n + M, n + M + 1); }
+    t.mesh.material.side = THREE.DoubleSide; const P = new Float32Array(M * M * 3), I = [], b = t.bed, hs = t.hs, dp = n => b[n] - hs[n], e = t.size / N; for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const n = j * M + i; P[n * 3] = i * e; P[n * 3 + 1] = b[n]; P[n * 3 + 2] = j * e; if (i < N && j < N && Math.min(dp(n), dp(n + 1), dp(n + M), dp(n + M + 1)) < -.6) I.push(n, n + M, n + 1, n + 1, n + M, n + M + 1); }
     if (!I.length) { t.bed = null; return; } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setIndex(I); g.computeVertexNormals(); t.bm = new THREE.Mesh(g, bedMat); t.bm.receiveShadow = true; t.bm.visible = U.uUnder.value > 0; t.mesh.add(t.bm);
   }
-  bed(x, z) { // 海なら海底の高さ、それ以外は null
-    const mx = this.ox + x / this.k, my = this.oy + z / this.k; for (let q = 16; q >= 9; q--) { const n = 2 ** q, a = mx * n, b = my * n, i = Math.floor(a), j = Math.floor(b), t = this.tiles.get(tkey(q, i, j)); if (!t || !t.hs) continue; if (!t.bed) return null; const u = (a - i) * N, v = (b - j) * N, I = Math.min(N - 1, u | 0), J = Math.min(N - 1, v | 0), f = u - I, g = v - J, h = t.bed, p = J * M + I; if (Math.max(h[p], h[p + 1], h[p + M], h[p + M + 1]) > -.6) return null; return f + g < 1 ? h[p] + (h[p + 1] - h[p]) * f + (h[p + M] - h[p]) * g : h[p + M + 1] + (h[p + M] - h[p + M + 1]) * (1 - f) + (h[p + 1] - h[p + M + 1]) * (1 - g); } return null;
+  bed(x, z) { // 水の上なら水底の高さ、それ以外は null。水面の高さは base() と同じ
+    const mx = this.ox + x / this.k, my = this.oy + z / this.k; for (let q = 16; q >= 9; q--) { const n = 2 ** q, a = mx * n, b = my * n, i = Math.floor(a), j = Math.floor(b), t = this.tiles.get(tkey(q, i, j)); if (!t || !t.hs) continue; if (!t.bed || !t.wm[((b - j) * 128 | 0) * 128 + ((a - i) * 128 | 0)]) return null; const u = (a - i) * N, v = (b - j) * N, I = Math.min(N - 1, u | 0), J = Math.min(N - 1, v | 0), f = u - I, g = v - J, p = J * M + I, at = h => f + g < 1 ? h[p] + (h[p + 1] - h[p]) * f + (h[p + M] - h[p]) * g : h[p + M + 1] + (h[p + M] - h[p + M + 1]) * (1 - f) + (h[p + 1] - h[p + M + 1]) * (1 - g); return Math.min(at(t.bed), at(t.hs) - 2.3); } return null;
   }
-  floor(x, y, z) { if (y < -.3) { const b = this.bed(x, z); if (b !== null) return b; } return this.heightAt(x, z); } // その高さから見た足元
+  under(x, y, z, m = .3) { return y < this.base(x, z) - m && this.bed(x, z) !== null; } // 水の中か
+  floor(x, y, z) { if (y < this.base(x, z) - .3) { const b = this.bed(x, z); if (b !== null) return b; } return this.heightAt(x, z); } // その高さから見た足元
   wet(x, z) { // 地面の絵の色から水面かどうかを調べる
     const mx = this.ox + x / this.k, my = this.oy + z / this.k; for (let q = 16; q >= 12; q--) { const n = 2 ** q, a = mx * n, b = my * n, t = this.tiles.get(tkey(q, Math.floor(a), Math.floor(b))); if (!t?.mesh) continue; if (!t.wet) { const c = this.wc ||= new OffscreenCanvas(128, 128).getContext('2d', { willReadFrequently: true }); c.drawImage(t.map.image, 0, 0, 128, 128); const d = c.getImageData(0, 0, 128, 128).data, o = t.wet = new Uint8Array(16384), l = v => (v / 255) ** 2.2; for (let i = 0; i < 16384; i++) o[i] = +(l(d[i * 4 + 2]) - Math.max(l(d[i * 4]), l(d[i * 4 + 1])) * 1.25 > .25); } return !!t.wet[(((b - Math.floor(b)) * 128) | 0) * 128 + (((a - Math.floor(a)) * 128) | 0)]; } return false;
   }
   groundRay(o, d, T) {
-    if (o.y < -.3 && this.bed(o.x, o.z) !== null) { // 海中から：海底か、海面か、岸に当たるまで
-      for (let t = 0, p = 0; t < T; p = t, t += Math.max(.6, Math.min(12, t * .02 + .6))) { const y = o.y + d.y * t; if (y > 0) return T; const b = this.bed(o.x + d.x * t, o.z + d.z * t); if (b === null || y < b) return p; } return T;
+    if (this.under(o.x, o.y, o.z)) { const sy = this.base(o.x, o.z); // 海中から：海底か、海面か、岸に当たるまで
+      for (let t = 0, p = 0; t < T; p = t, t += Math.max(.6, Math.min(12, t * .02 + .6))) { const y = o.y + d.y * t; if (y > sy) return T; const b = this.bed(o.x + d.x * t, o.z + d.z * t); if (b === null || y < b) return p; } return T;
     }
     const dh = Math.hypot(d.x, d.z), hole = this.cgrid.size > 0; let t = 0, pt = 0; while (t < T) { const X = o.x + d.x * t, Z = o.z + d.z * t, g0 = this.base(X, Z), cut = hole ? this.off(X, Z) : 0, h = o.y + d.y * t - g0 - cut; if (h < 0) { let a = pt, b = t; for (let q = 0; q < 12; q++) { const m = (a + b) / 2; o.y + d.y * m < this.heightAt(o.x + d.x * m, o.z + d.z * m) ? b = m : a = m; } return b; } pt = t; const hb = h + cut; t += cut < -4 && hb < 6 ? Math.max(.5, Math.min(h * .6, 1.2 / (dh + .02))) : Math.max(1.5, Math.min(h, hb > 0 ? hb : 1) * .6, t * .01); /* 穴の中は壁を突き抜けないよう細かく進む */ if (d.y > 0 && h > 3000) break; } return T; }
 
