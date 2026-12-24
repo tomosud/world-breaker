@@ -37,6 +37,17 @@ export class Audio { // すべて WebAudio で合成（音声ファイルなし�
   clank(m, a) { if (this.lim('k', .045) || a < .06) return; const f = (m > 2 ? 190 : m > .7 ? 420 : 900) * (.8 + Math.random() * .5); this.tone(.16 * a, f, f * .82, .22 + m * .05, 'triangle'); this.tone(.07 * a, f * 2.76, f * 2.5, .14, 'sine'); this.noise(.3 * a, 2600, 500, .13, 0, 'bandpass'); }
   mega(d) { if (!this.c) return; const v = 1.5 / (1 + d / 700), t = Math.min(1.2, d / 700); this.noise(v, 5200, 45, 5.5, t); this.tone(v, 70, 17, 4.5, 'sine', t); this.noise(v * .5, 420, 40, 7, t + .35); }
   groan(d) { if (this.lim('g', .8)) return; const v = .22 / (1 + d / 200); this.tone(v, 74, 38, 1.7, 'sawtooth'); this.noise(v * 2, 300, 60, 2.4); }
+  hole(d) { if (!this.c) return; const v = 1 / (1 + d / 500); this.noise(v * .7, 70, 900, 6.3, 0, 'bandpass'); this.tone(v * .8, 34, 78, 6.4); this.tone(v * .25, 60, 240, 6.4, 'sawtooth'); }
+  ufo(d) { if (this.lim('uf', 1) || d > 2600) return; const v = .2 / (1 + d / 260); this.tone(v, 62, 74, 1.8, 'triangle'); this.tone(v * .5, 187, 172, 1.8); this.tone(v * .3, 311, 330, 1.8); }
+  ufoBeam(d) { const v = .3 / (1 + d / 300); if (this.c) for (let i = 0; i < 5; i++) this.tone(v, 180 + i * 90, 420 + i * 130, 1.1, 'sine', i * .22); }
+  ufoAlarm() { if (this.c) for (let i = 0; i < 4; i++) this.tone(.1, 880, 440, .28, 'square', i * .3); }
+  zap(d) { if (this.lim('z', .07)) return; this.tone(.16 / (1 + d / 90), 1500, 260, .16, 'sawtooth'); }
+  hoof(s, d, n) { if (d > 420 || this.lim('hf', .22)) return; const v = Math.min(.5, .1 + n * .012) / (1 + d / 60) * Math.min(1.3, .3 + s.H * .6); if (s.fl === 3) this.noise(v, 900, 500, .3, 0, 'bandpass'); else for (let i = 0; i < 4; i++) this.noise(v, 170, 70, .07, i * .1 + Math.random() * .04); }
+  herd(s, d, n) { if (d > 500 || this.lim('hc', .35)) return; const v = .22 / (1 + d / 70), f = 260 / Math.sqrt(.12 + s.H), k = Math.min(4, 1 + n / 5 | 0); for (let i = 0; i < k; i++) { const q = f * (.85 + Math.random() * .3), t = i * .16 + Math.random() * .2; if (s.trk) this.tone(v * 1.4, q * 2.2, q * 4, .7, 'sawtooth', t); else if (s.legs === 2) { this.tone(v * .7, q * 3.4, q * 2.4, .13, 'triangle', t); this.tone(v * .7, q * 3.2, q * 2.2, .13, 'triangle', t + .16); } else this.tone(v * .8, q * 1.25, q * .8, .32, s.H > 1 ? 'sawtooth' : 'triangle', t); } }
+  rail(d, v) { if (this.lim('rl', .28)) return; const k = .34 / (1 + d / 45); for (const t of [0, .09]) this.noise(k, 260, 110, .07, t); this.noise(k * .5, 420, 380, .6, 0, 'bandpass'); if (v > 14) this.tone(k * .12, 210 + v * 5, 214 + v * 5, .6, 'triangle'); }
+  bell(d) { if (d > 220 || this.lim('bl', 2)) return; const v = .13 / (1 + d / 50); [784, 988, 1175, 988].forEach((f, i) => this.tone(v, f, f, .22, 'sine', i * .2)); }
+  heli(d) { if (this.lim('he', .085) || d > 700) return; this.noise(.3 / (1 + d / 60), 190, 60, .06); }
+  gun(d) { if (this.lim('gn', .04)) return; this.noise(.3 / (1 + d / 90), 1500, 300, .06); }
   shot() { if (this.lim('s', .04)) return; this.tone(.22, 900, 130, .22, 'triangle'); this.noise(.16, 3400, 500, .16); }
   jet(d) { if (this.lim('j', 6) || !this.c) return; const v = .55 / (1 + d / 900); this.noise(v, 260, 1100, 3.4, 0, 'bandpass'); this.noise(v * 1.2, 900, 90, 6, 2.6); }
   bark(d) { // 巨大な犬のひと吠え：低いのこぎり波を口の開きに合わせてこもらせる

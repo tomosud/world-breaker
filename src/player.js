@@ -18,7 +18,7 @@ export class Player {
   shk = 1; // カメラの揺れと傾きの強さ（0 で完全に止まる）
   get dir() { const c = Math.cos(this.pitch); return new V3(-Math.sin(this.yaw) * c, Math.sin(this.pitch), -Math.cos(this.yaw) * c); }
   supp(x, y, z) { // 足元の高さ
-    let h = this.w.bed(x, z) ?? this.w.heightAt(x, z); for (const [c, i] of this.near) { const m = c.meta, a = i * 16; if (h > m[a + 3]) continue; const X = x - c.ox, Z = z - c.oz, b = c.broken[i]; if (b) { const t = b.topUnder(X, y + .8, Z); if (t > h && t <= y + .85) h = t; } else if ((m[a + 13] > 255 || m[a + 3] <= y + .85) && inPoly(this.w.rings(c, i), X, Z)) { const t = this.w.topOf(c, i, X, Z); if (t > h && t <= y + .85) h = t; } } return h;
+    let h = this.w.bed(x, z) ?? this.w.heightAt(x, z); if (this.w.deck) h = Math.max(h, this.w.deck(x, y, z)); for (const [c, i] of this.near) { const m = c.meta, a = i * 16; if (h > m[a + 3]) continue; const X = x - c.ox, Z = z - c.oz, b = c.broken[i]; if (b) { const t = b.topUnder(X, y + .8, Z); if (t > h && t <= y + .85) h = t; } else if ((m[a + 13] > 255 || m[a + 3] <= y + .85) && inPoly(this.w.rings(c, i), X, Z)) { const t = this.w.topOf(c, i, X, Z); if (t > h && t <= y + .85) h = t; } } return h;
   }
   push(old) {
     const p = this.p; for (const [c, i] of this.near) {

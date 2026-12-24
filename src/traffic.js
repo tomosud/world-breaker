@@ -1,6 +1,7 @@
 // 道路データの上を走る車と、歩道を歩く人。爆発や倒壊が近づくと逃げ、巻き込まれると吹き飛ぶ
 import * as THREE from '../vendor/three.module.min.js';
 import { patch } from './shaders.js';
+import { PULL, tug } from './pull.js';
 
 const R = Math.random;
 const LEFT = [[24, 46, 122.5, 146], [49.8, 61, -11, 1.9], [-48, -10, 112, 179], [6, 30, 68, 89], [-11, 20.5, 97.3, 119.5], [22.1, 22.57, 113.83, 114.45], [-35, 5, 16, 42], [17.5, 18.6, -78.5, -76], [35.8, 36.1, 14.1, 14.6]];
@@ -34,12 +35,13 @@ const PROP = [
 const PAL = [[.75, .76, .78], [.82, .82, .8], [.03, .032, .04], [.22, .23, .25], [.42, .44, .47], [.3, .03, .035], [.03, .08, .24], [.09, .16, .13], [.42, .33, .22]], BUS = [[.7, .72, .68], [.12, .32, .2], [.55, .12, .08], [.1, .22, .45]];
 const NP = 260, SHIRT = [[.65, .65, .63], [.05, .06, .09], [.12, .2, .38], [.42, .08, .08], [.5, .4, .2], [.15, .3, .2], [.3, .3, .32], [.6, .35, .4]], SK = [[.62, .4, .28], [.72, .5, .37], [.33, .19, .12], [.5, .31, .2]];
 
-export const carMat = patch(new THREE.MeshLambertMaterial({ vertexColors: true }), {
-  key: 'car', vHead: 'attribute float aK; varying float vK;', vMain: 'vK=aK;', head: 'varying float vK;',
+const carDef = (key, vPos = '') => patch(new THREE.MeshLambertMaterial({ vertexColors: true }), {
+  key, vPos, vHead: 'attribute float aK; varying float vK;', vMain: 'vK=aK;', head: 'varying float vK;',
   body: `vec3 Rf=reflect(-V,N); Rf.y=abs(Rf.y); float fr=.05+.6*pow(1.-max(dot(V,N),0.),4.); float dead=step(vColor.r+vColor.g+vColor.b,.034);
   if(vK<4.5) totalEmissiveRadiance+=skyCol(Rf)*(vK>2.5?fr+.14:fr*.6)*(1.-dead);
-  if(vK>.5&&vK<1.5) totalEmissiveRadiance+=vec3(5.,4.4,3.2)*uNight; if(vK>1.5&&vK<2.5) totalEmissiveRadiance+=vec3(2.6,.08,.04)*uNight; if(vK>6.5) totalEmissiveRadiance+=vColor.rgb*(vColor.r>.4?12.*step(.5,fract(uTime*1.5)):2.);`
+  if(vK>3.5&&vK<4.5) totalEmissiveRadiance+=vec3(1.25,1.05,.72)*uNight; if(vK>.5&&vK<1.5) totalEmissiveRadiance+=vec3(5.,4.4,3.2)*uNight; if(vK>1.5&&vK<2.5) totalEmissiveRadiance+=vec3(2.6,.08,.04)*uNight; if(vK>6.5) totalEmissiveRadiance+=vColor.rgb*(vColor.r>.4?12.*step(.5,fract(uTime*1.5)):2.);`
 });
+export const carMat = carDef('car'), trainMat = carDef('train', 'if(aK>.2) vColor.rgb=color.rgb;'); // 列車は帯や車体だけに色をつける
 const manMat = patch(new THREE.MeshLambertMaterial({ vertexColors: true }), {
   key: 'man', vHead: 'attribute float aK; attribute vec4 iA; attribute vec3 iS; attribute vec3 iC; varying vec3 vT;', vMain: 'vT=aK<2.5?iC*.3+.02:aK<4.5?iC:aK<5.5?iS:aK<6.5?vec3(.03,.022,.018):iC;',
   vPos: `float sg=mod(aK,2.)<.5?1.:-1.; if(aK<4.5){ float leg=step(aK,2.5), pv=mix(1.42,.86,leg), an=sin(iA.x)*sg*iA.y*mix(-.8,1.,leg)+(1.-leg)*iA.z*(2.75+sin(iA.x*1.7+sg)*.3); float c=cos(an),s=sin(an); vec2 q=transformed.yz-vec2(pv,0.); transformed.yz=vec2(pv,0.)+vec2(c*q.x+s*q.y,-s*q.x+c*q.y); }`,
@@ -71,7 +73,7 @@ export class Traffic {
     for (const t of this.tiles.values()) for (const l of t.L) {
       if (l.x0 > x + r || l.x1 < x - r || l.z0 > z + r || l.z1 < z - r) continue; const br = l.p[2] > -9000;
       if (l.c < 7) { const wt = l.len * [2.4, 2.2, 2, 1.6, 1.1, .5, .12][l.c]; lc += wt; C.push([lc, l]); for (const e of [0, l.n - 1]) { const k = Math.round(l.p[e * 3] / 2) + ',' + Math.round(l.p[e * 3 + 1] / 2); E.has(k) ? E.get(k).push([l, e]) : E.set(k, [[l, e]]); } }
-      if (l.c > 0 && !br) { const wt = l.len * (l.c === 7 ? .7 : l.c === 6 ? .3 : 1); lp += wt; P.push([lp, l]); }
+      if (l.c > 0 && l.c < 8 && !br) { const wt = l.len * (l.c === 7 ? .7 : l.c === 6 ? .3 : 1); lp += wt; P.push([lp, l]); }
     }
     this.road = { C, P, lc, lp }; const old = new Map(this.props.map(p => [p.k, p])), o = {}; this.props = []; const cnt = [0, 0]; // 場所は道路の座標から決めるので、離れて戻っても同じ所にある
     for (const [, l] of P) {
@@ -97,6 +99,7 @@ export class Traffic {
       const l = this.pickRoad(D.P, D.lp), s = R() * l.len; this.at(l, s, o); const d = Math.hypot(o.x - P.x, o.z - P.z); if (d > 190 || (d < 35 && !first) || d < 4) continue; const sd = R() < .5 ? 1 : -1, off = l.c === 7 ? (R() - .5) * 2 : sd * (l.w / 2 + .8 + R() * 1.6); this.men.push({ l, s, dir: R() < .5 ? 1 : -1, off, v: 1 + R() * .7, st: 0, pn: 0, ph: R() * 6, x: o.x - o.dz * off, y: 0, z: o.z + o.dx * off, yaw: 0, sh: SHIRT[R() * SHIRT.length | 0], sk: SK[R() * SK.length | 0], h: .9 + R() * .18, chk: R() });
     }
   }
+  look() { return { sh: SHIRT[R() * SHIRT.length | 0], sk: SK[R() * SK.length | 0], h: .9 + R() * .18 }; }
   /* 爆発・倒壊の影響 */
   blast(p, r) {
     const fear = r * 5 + 45; let scr = 0; for (const q of this.props) if (q.t === null && Math.hypot(q.x - p.x, q.y + 1 - p.y, q.z - p.z) < r + 2) q.t = .06 + R() * .35;
@@ -124,7 +127,7 @@ export class Traffic {
         let dy = ty - c.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); c.yaw += dy * e; c.x += (x - c.x) * Math.min(1, e * 2.2); c.z += (z - c.z) * Math.min(1, e * 2.2); c.y += (H - c.y) * Math.min(1, e * 2); const ha = o.y ?? w.heightAt(x + hx * 2, z + hz * 2), hb = o.y ?? w.heightAt(x - hx * 2, z - hz * 2); c.pt = -Math.atan2(ha - hb, 4);
         if (o.y !== null && (c.chk -= dt) < 0) { c.chk = .4; const sol = d >= 350 || w.solidAt(c.x, c.y - .8, c.z), fell = !sol && [...w.broken.values()].some(b => b.style === 4 && b.left < b.total && Math.hypot(b.ox + b.cx - c.x, b.oz + b.cz - c.z) < b.rad + 4); if (fell) { c.st = 1; c.vx = hx * c.v; c.vz = hz * c.v; c.vy = 0; c.rx = c.pt; c.rz = 0; c.wx = .7; c.wz = (R() - .5) * 2; c.t = 0; if (R() < .16) this.boomQ.push({ c, t: 1.4 }); } } // 橋が落ちた
         if (ps > 16 && d < 3.2 && Math.abs(P.y + .8 - c.y) < 2.6) { this.fling(c, pv.x, pv.z, 0, 6 + ps * .06); this.audio.crush(.4, 5); this.blast({ x: P.x, y: P.y, z: P.z }, .5); }
-      } else if (c.st === 1) { c.t += dt; c.vy -= 19 * dt; c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt; c.rx += c.wx * dt; c.rz += c.wz * dt; const g = w.heightAt(c.x, c.z); if (c.y < g + .1) { c.y = g + .1; if (c.vy < -7) this.fx.dust(c.x, g + .5, c.z, 2, [130, 124, 116]); c.vy = Math.abs(c.vy) > 5 ? -c.vy * .28 : 0; c.vx *= .6; c.vz *= .6; c.wx *= .5; c.wz *= .5; if (!c.vy) { c.st = 2; const q = Math.round(c.rz / Math.PI); c.rz = q * Math.PI + (R() - .5) * .3; c.rx = Math.round(c.rx / Math.PI) * Math.PI + (R() - .5) * .15; c.up = Math.cos(c.rz) * Math.cos(c.rx) < 0 ? 1.45 + c.ty * .8 : 0; c.y = g; } } }
+      } else if (c.st === 1) { c.t += dt; const tk = PULL.length ? tug(c, dt) : 0; if (tk === 2) return false; if (!tk) c.vy -= 19 * dt; c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt; c.rx += c.wx * dt; c.rz += c.wz * dt; const g = w.heightAt(c.x, c.z); if (c.y < g + .1) { c.y = g + .1; if (c.vy < -7) this.fx.dust(c.x, g + .5, c.z, 2, [130, 124, 116]); c.vy = Math.abs(c.vy) > 5 ? -c.vy * .28 : 0; c.vx *= .6; c.vz *= .6; c.wx *= .5; c.wz *= .5; if (!c.vy) { c.st = 2; const q = Math.round(c.rz / Math.PI); c.rz = q * Math.PI + (R() - .5) * .3; c.rx = Math.round(c.rx / Math.PI) * Math.PI + (R() - .5) * .15; c.up = Math.cos(c.rz) * Math.cos(c.rx) < 0 ? 1.45 + c.ty * .8 : 0; c.y = g; } } }
       else if (d < 200 && c.fire > 0) { c.fire -= dt; if (R() < dt * 5) { this.fx.puff(c.x, c.y + 1.3, c.z, (R() - .5), 3, (R() - .5), 1, 1.5, .5, 8, 4, 2, .7, 1); this.fx.puff(c.x, c.y + 2, c.z, 1, 3.4, .4, 1.3, 1.5, 3, .05, .05, .05, .5); } }
       return true;
     });
@@ -135,7 +138,10 @@ export class Traffic {
       const d = Math.hypot(m.x - P.x, m.z - P.z); if (d > 230) return false; if (d < 70) crowd++;
       if (m.st === 0) { m.s += m.v * dt * m.dir; if (m.s < 0 || m.s > m.l.len) { m.dir *= -1; m.s = Math.max(0, Math.min(m.l.len, m.s)); } this.at(m.l, m.s, o); const x = o.x - o.dz * m.off, z = o.z + o.dx * m.off, e = 1 - Math.exp(-dt * 5); m.x += (x - m.x) * e; m.z += (z - m.z) * e; const ty = Math.atan2(o.dx * m.dir, o.dz * m.dir); let dy = ty - m.yaw; m.yaw += Math.atan2(Math.sin(dy), Math.cos(dy)) * e; m.y = w.heightAt(m.x, m.z); m.ph += dt * m.v * 4.6; if (ps > 40 && d < 25 && Math.abs(P.y - m.y) < 15) { m.st = 1; m.pn = 6; m.dx = (m.x - P.x) / d; m.dz = (m.z - P.z) / d; m.v = 5; } }
       else if (m.st === 1) { m.pn -= dt; if (m.pn < 0) { m.v = Math.max(.9, m.v - dt * 2); } if ((m.chk -= dt) < 0) { m.chk = .25; if (d < 120 && w.solidAt(m.x + m.dx * 1.6, m.y + 1, m.z + m.dz * 1.6)) { const s = R() < .5 ? 1 : -1, a = m.dx; m.dx = -m.dz * s; m.dz = a * s; } } m.x += m.dx * m.v * dt; m.z += m.dz * m.v * dt; m.y = w.heightAt(m.x, m.z); m.yaw = Math.atan2(m.dx, m.dz); m.ph += dt * m.v * 3.1; if (m.pn < -12 && d > 60) return false; if (m.pn > 0 && d < 90 && R() < dt * .05) this.audio.scream(d, this.pan(m), 0); }
-      else { m.t += dt; if (m.t > 6) return false; if (m.vy !== null) { m.vy -= 17 * dt; m.x += m.vx * dt; m.y += m.vy * dt; m.z += m.vz * dt; m.rx -= m.w * dt; const g = w.heightAt(m.x, m.z); if (m.y < g + .15 && m.vy < 0) { m.y = g + .15; m.vy = null; m.rx = -Math.PI / 2; } } }
+      else if (m.st === 3) { // UFO の光で宙に浮く。光が消えたら、ふわりと降りて逃げる
+        m.t += dt; if (m.b && PULL.includes(m.b)) { const b = m.b, X = m.x - b.x, Z = m.z - b.z, r = Math.hypot(X, Z), a = Math.atan2(Z, X) + dt * .9, q = r + (Math.min(r, 34) - r) * Math.min(1, dt * .35); m.x = b.x + Math.cos(a) * q; m.z = b.z + Math.sin(a) * q; m.vy += (42 - m.vy) * Math.min(1, dt * 1.1); m.y += m.vy * dt; m.rx += m.w * dt * .5; m.yaw += dt; m.ph += dt * 9; if (m.y > b.y - 2) { b.n++; return false; } }
+        else { m.b = null; m.vy += (-13 - m.vy) * Math.min(1, dt * 1.6); m.y += m.vy * dt; m.rx = Math.atan2(Math.sin(m.rx), Math.cos(m.rx)) * Math.exp(-dt * 2); m.ph += dt * 8; const g = w.heightAt(m.x, m.z); if (m.y < g) { const a = R() * 6.283; m.y = g; m.st = 1; m.pn = 10; m.dx = Math.cos(a); m.dz = Math.sin(a); m.v = 5; m.rx = 0; } } }
+      else { const tk = PULL.length ? tug(m, dt) : 0; if (tk === 2) return false; m.t += tk ? 0 : dt; if (m.t > 6) return false; if (tk && m.vy === null) m.vy = 4; if (m.vy !== null) { if (!tk) m.vy -= 17 * dt; m.x += m.vx * dt; m.y += m.vy * dt; m.z += m.vz * dt; m.rx -= m.w * dt; const g = w.heightAt(m.x, m.z); if (m.y < g + .15 && m.vy < 0) { m.y = g + .15; m.vy = null; m.rx = -Math.PI / 2; } } }
       return true;
     });
     if (honk) this.audio.horn(Math.hypot(honk.x - w.eye.x, honk.z - w.eye.z), this.pan(honk)); this.stat = { cars: this.cars.length, near, crowd }; this.draw();
@@ -145,7 +151,7 @@ export class Traffic {
     for (const c of this.cars) { const im = this.im[c.ty], i = n[c.ty]++; e.set(c.st ? c.rx : c.pt, c.yaw || 0, c.st ? c.rz : 0); m4.compose(a.set(c.x, c.y + (c.st === 2 ? c.up || 0 : .02), c.z), q.setFromEuler(e), b).toArray(im.instanceMatrix.array, i * 16); im.instanceColor.array.set(c.c, i * 3); }
     for (let t = 0; t < CN; t++) { const im = this.im[t]; im.count = n[t]; im.visible = n[t] > 0; im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; }
     const pn = [0, 0]; for (const p of this.props) { const im = this.im[CN + 1 + p.ty]; e.set(0, p.yaw, 0); m4.compose(a.set(p.x, p.y, p.z), q.setFromEuler(e), b).toArray(im.instanceMatrix.array, pn[p.ty]++ * 16); } for (let t = 0; t < 2; t++) { const im = this.im[CN + 1 + t]; im.count = pn[t]; im.visible = pn[t] > 0; im.instanceMatrix.needsUpdate = true; }
-    const im = this.im[CN], A = this.iA.array; let i = 0; for (const m of this.men) { e.set(m.st === 2 ? m.rx : 0, m.yaw, 0); b.setScalar(m.h); m4.compose(a.set(m.x, m.y, m.z), q.setFromEuler(e), b).toArray(im.instanceMatrix.array, i * 16); A[i * 4] = m.ph; A[i * 4 + 1] = m.st === 1 ? .95 : m.st === 2 ? .5 : .5; A[i * 4 + 2] = m.st === 1 && m.pn > 0 ? 1 : m.st === 2 ? .7 : 0; this.iS.array.set(m.sk, i * 3); this.iC.array.set(m.sh, i * 3); i++; }
+    const im = this.im[CN], A = this.iA.array; let i = 0; for (const m of this.men) { e.set(m.st >= 2 ? m.rx : 0, m.yaw, 0); b.setScalar(m.h * (m.st === 3 ? 1 + Math.min(1.6, m.t * .5) : 1)); m4.compose(a.set(m.x, m.y, m.z), q.setFromEuler(e), b).toArray(im.instanceMatrix.array, i * 16); A[i * 4] = m.ph; A[i * 4 + 1] = m.st === 1 ? .95 : m.st === 2 ? .5 : .5; A[i * 4 + 2] = m.st === 1 && m.pn > 0 ? 1 : m.st >= 2 ? .8 : 0; this.iS.array.set(m.sk, i * 3); this.iC.array.set(m.sh, i * 3); i++; }
     im.count = i; im.visible = i > 0; for (const x of [im.instanceMatrix, this.iA, this.iS, this.iC]) x.needsUpdate = true;
   }
 }

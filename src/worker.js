@@ -418,7 +418,7 @@ const KIND = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 
 async function roads({ x, y, k }) { // 車と歩行者が通る線（z14 タイル単位、メートル）
   const V = await vector(14, x, y), sc = 64, X0 = x * sc - .5, Y0 = y * sc - .5, H0 = await ready(12, X0 - 8, Y0 - 8, X0 + sc + 8, Y0 + sc + 8), m = k / 16384 / EXT, H = (a, b) => H0(X0 + a / 64, Y0 + b / 64), info = [], pts = [];
   for (const f of V.transportation || []) {
-    const c = KIND.indexOf(f.p.class); if (f.type !== 2 || c < 0 || f.p.brunnel === 'tunnel' || f.p.indoor || f.p.layer < 0 || f.p.level < 0) continue; const br = f.p.brunnel === 'bridge'; if (br && c > 5) continue;
+    const rl = f.p.class === 'rail' ? 8 : f.p.class === 'transit' ? 9 : 0, c = rl || KIND.indexOf(f.p.class); if (f.type !== 2 || c < 0 || (rl && (f.p.service || /subway|funicular/.test(f.p.subclass) && f.p.brunnel !== 'bridge')) || f.p.brunnel === 'tunnel' || f.p.indoor || f.p.layer < 0 || f.p.level < 0) continue; const br = f.p.brunnel === 'bridge'; if (br && c > 5 && !rl) continue;
     const lay = Math.max(1, Math.min(4, f.p.layer || 1));
     for (const r of f.g) {
       let len = 0; for (let i = 2; i < r.length; i += 2) len += Math.hypot(r[i] - r[i - 2], r[i + 1] - r[i - 1]); if (len * m < 12) continue; const n = r.length, a = br && H(r[0], r[1]), b = br && H(r[n - 2], r[n - 1]); let s = 0; info.push(pts.length / 3, n / 2, ROAD[f.p.class], c, f.p.oneway || 0, len * m);

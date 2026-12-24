@@ -1,4 +1,5 @@
 // 建物を「割れ目の入った柱×階層」のかたまりに分解し、欠けさせ、支えを失えば崩落させる
+import { PULL, tug } from './pull.js';
 import * as THREE from '../vendor/three.module.min.js';
 import earcut from '../vendor/earcut.min.js';
 import { MeshBuf, hash, inPoly } from './meshbuf.js';
@@ -202,10 +203,11 @@ export class Destruction {
     this.w = w; this.fx = fx; this.audio = audio; this.q = []; this.fall = []; this.born = []; this.at = new THREE.Vector3(); this.dirty = new Set(); this.check = new Set(); this.time = 0; this.shake = 0; this.score = { cells: 0, blds: 0, yen: 0, trees: 0 }; this.onBreak = () => { }; this.onBlast = () => { }; this.onCrush = () => { }; this.onGas = () => { }; this.gas = []; this.gain = 0; this.onDent = () => { };
     const g = new THREE.BoxGeometry(1, 1, 1, 1, 1, 1).toNonIndexed(), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); p.setXYZ(i, x * (.7 + hash(x * 9, y * 9, z * 9) * .6), y * (.6 + hash(y * 9, z * 9, x * 9) * .7), z * (.7 + hash(z * 9, x * 9, y * 9) * .6)); } g.computeVertexNormals();
     this.im = new THREE.InstancedMesh(g, simple({}, 'float n=vn(vWP.xz*3.+vWP.y*2.); diffuseColor.rgb*=.65+.6*n;', 'debris'), ND); this.im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(ND * 3), 3); this.im.instanceMatrix.array.fill(0); this.im.frustumCulled = false; this.im.receiveShadow = true; w.scene.add(this.im);
-    this.dp = new Float32Array(ND * 3); this.dv = new Float32Array(ND * 3); this.da = new Float32Array(ND * 4); this.ds = new Float32Array(ND * 3); this.dw = new Float32Array(ND); this.dg = new Float32Array(ND); this.on = new Uint8Array(ND); this.head = 0; this.attract = []; this.m4 = new THREE.Matrix4(); this.qt = new THREE.Quaternion(); this.v1 = new THREE.Vector3(); this.v2 = new THREE.Vector3(); this.v3 = new THREE.Vector3();
+    this.dp = new Float32Array(ND * 3); this.dv = new Float32Array(ND * 3); this.da = new Float32Array(ND * 4); this.ds = new Float32Array(ND * 3); this.dw = new Float32Array(ND); this.dg = new Float32Array(ND); this.on = new Uint8Array(ND); this.head = 0; this.tg = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }; this.m4 = new THREE.Matrix4(); this.qt = new THREE.Quaternion(); this.v1 = new THREE.Vector3(); this.v2 = new THREE.Vector3(); this.v3 = new THREE.Vector3();
   }
-  reset() { this.q.length = this.gas.length = 0; for (const f of this.fall) f.end(); this.fall.length = this.born.length = 0; this.dirty.clear(); this.check.clear(); this.on.fill(0); this.im.instanceMatrix.array.fill(0); this.im.instanceMatrix.needsUpdate = true; this.attract.length = 0; }
+  reset() { this.q.length = this.gas.length = 0; for (const f of this.fall) f.end(); this.fall.length = this.born.length = 0; this.dirty.clear(); this.check.clear(); this.on.fill(0); this.im.instanceMatrix.array.fill(0); this.im.instanceMatrix.needsUpdate = true; }
   cost(y) { this.score.yen += y; this.gain += y; this.gainT = 1.8; }
+  wake(x, z, r, k) { const { dp, dv, ds, on, dw } = this; for (let i = 0; i < ND; i++) { const a = i * 3; if (on[i] || !ds[a] || Math.random() > k || (dp[a] - x) ** 2 + (dp[a + 2] - z) ** 2 > r * r) continue; on[i] = 1; dv[a + 1] = 6 + Math.random() * 8; dw[i] = (Math.random() - .5) * 8; } } // 積もった破片を舞い上げる
   kick(x, z, r) { const { dp, dv, ds, on, dw } = this; for (let i = 0; i < ND; i++) { const a = i * 3; if (on[i] || !ds[a] || !this.im.instanceMatrix.array[i * 16 + 15]) continue; const X = dp[a] - x, Z = dp[a + 2] - z, d = Math.hypot(X, Z); if (d > r) continue; const s = (1 - d / r) * 9; on[i] = 1; dv[a] = X / (d + 1) * s; dv[a + 1] = s * (.6 + Math.random()); dv[a + 2] = Z / (d + 1) * s; dw[i] = (Math.random() - .5) * 8; } }
   ray(o, d, max) { let T = max; for (const f of this.fall) if (f.n) T = f.ray(o, d, T); return T < max ? { t: T } : null; } // 落下中のかたまりへの当たり
   pos(B, c, k, f) { const y = B.base + (k + .5) * B.lh; return f ? f.world(c.cx, y, c.cz, this.at) : this.at.set(B.ox + c.cx, y, B.oz + c.cz); }
@@ -279,8 +281,7 @@ export class Destruction {
   stepDebris(dt) {
     const { dp, dv, da, ds, dw, dg, on } = this; let any = 0, lo = ND, hi = 0; const M = this.im.instanceMatrix.array;
     for (let i = 0; i < ND; i++) {
-      if (!on[i]) continue; any = 1; const a = i * 3; dv[a + 1] -= 17 * dt; const dr = 1 - dt * .12; dv[a] *= dr; dv[a + 2] *= dr;
-      for (const p of this.attract) { const x = p.x - dp[a], y = p.y - dp[a + 1], z = p.z - dp[a + 2], d2 = x * x + y * y + z * z; if (d2 < p.r * p.r) { const d = Math.sqrt(d2) + 1, f = p.f * dt * Math.min(1, 30 / d) / d; dv[a] += x * f - z * f * .7; dv[a + 1] += y * f; dv[a + 2] += z * f + x * f * .7; if (d < 5) { on[i] = 0; ds[a] = ds[a + 1] = ds[a + 2] = 0; } } }
+      if (!on[i]) continue; any = 1; const a = i * 3; let tk = 0; if (PULL.length) { const g = this.tg; g.x = dp[a]; g.y = dp[a + 1]; g.z = dp[a + 2]; g.vx = dv[a]; g.vy = dv[a + 1]; g.vz = dv[a + 2]; tk = tug(g, dt); if (tk) { dv[a] = g.vx; dv[a + 1] = g.vy; dv[a + 2] = g.vz; } if (tk === 2) { on[i] = 0; ds[a] = ds[a + 1] = ds[a + 2] = 0; } } if (!tk) dv[a + 1] -= 17 * dt; const dr = 1 - dt * .12; dv[a] *= dr; dv[a + 2] *= dr;
       dp[a] += dv[a] * dt; dp[a + 1] += dv[a + 1] * dt; dp[a + 2] += dv[a + 2] * dt; da[i * 4 + 3] += dw[i] * dt; const h = ds[a + 1] * .3;
       if (dp[a + 1] < dg[i] + h) { const g = this.w.heightAt(dp[a], dp[a + 2]); dg[i] = g; if (dp[a + 1] < g + h) { dp[a + 1] = g + h; const v = -dv[a + 1]; if (v > 14 && Math.random() < .3) this.fx.dust(dp[a], g + .5, dp[a + 2], ds[a] * 1.4 + .8, [150, 142, 130]); if (v < 2.2) { on[i] = 0; } dv[a + 1] = v * .3; dv[a] *= .62; dv[a + 2] *= .62; dw[i] *= .5; } }
       this.v1.set(dp[a], dp[a + 1], dp[a + 2]); this.v2.set(da[i * 4], da[i * 4 + 1], da[i * 4 + 2]); this.qt.setFromAxisAngle(this.v2, da[i * 4 + 3]); this.v3.set(ds[a], ds[a + 1], ds[a + 2]); this.m4.compose(this.v1, this.qt, this.v3).toArray(M, i * 16); lo = Math.min(lo, i); hi = i;

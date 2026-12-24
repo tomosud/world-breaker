@@ -1,4 +1,5 @@
 // 街角の小物。毎回ランダムに置かれ、蹴る・ぶつかる・爆風で飛ぶ。まれに大爆発する物も混ざる
+import { PULL, tug } from './pull.js';
 import * as THREE from '../vendor/three.module.min.js';
 import { build, carMat } from './traffic.js';
 
@@ -76,7 +77,7 @@ export class Street {
       if (o.t !== null) { if ((o.t -= dt) <= 0) { o.dead = 1; s.dirty = true; this.cost(s.c); const p = { x: o.x, y: o.y + (s.mega ? 2.5 : .8), z: o.z }; s.mega ? this.mega(p, s.b, s.id) : this.boom(p, s.b); } continue; }
       if (o.st !== 1 && d < s.r + .55 && P.y < o.y + s.h && P.y + 1.8 > o.y) { if (s.b && ps > 18) o.t = 0; else if (hs > (s.m < 1.2 ? 2.2 : 12)) { this.fling(o, dx * .5 + pv.x * .2, dz * .5 + pv.z * .2, 2 + hs * .95, 1.5 + hs * .28); this.audio.clank(s.m, Math.min(1, hs / 25)); pv.x *= 1 - Math.min(.3, s.m * .05); pv.z *= 1 - Math.min(.3, s.m * .05); } }
       if (o.st === 1) {
-        s.dirty = true; o.vy -= 19 * dt; o.x += o.vx * dt; o.y += o.vy * dt; o.z += o.vz * dt; o.rx += o.wx * dt; o.rz += o.wz * dt; o.yaw += o.wy * dt; const g = w.heightAt(o.x, o.z), up = Math.cos(o.rx) * Math.cos(o.rz), base = g + (up > .6 ? 0 : up < -.6 ? s.h : Math.min(s.r, s.h * .5) * .55);
+        s.dirty = true; const tk = PULL.length ? tug(o, dt) : 0; if (tk === 2) { o.dead = 1; continue; } if (!tk) o.vy -= 19 * dt; o.x += o.vx * dt; o.y += o.vy * dt; o.z += o.vz * dt; o.rx += o.wx * dt; o.rz += o.wz * dt; o.yaw += o.wy * dt; const g = w.heightAt(o.x, o.z), up = Math.cos(o.rx) * Math.cos(o.rz), base = g + (up > .6 ? 0 : up < -.6 ? s.h : Math.min(s.r, s.h * .5) * .55);
         if (o.y <= base) { o.y = base; if (o.vy < -5) { if (d < 60) this.audio.clank(s.m, Math.min(1, -o.vy / 20) / (1 + d / 20)); o.vy *= -.33; o.wx = (R() - .5) * 6; o.wz = (R() - .5) * 6; } else { o.vy = 0; const H = Math.PI / 2, e = 1 - Math.exp(-dt * 9), tall = s.h > 1.6 && o.hit, tx = Math.round(o.rx / H) * H, tz = tall && Math.abs(up) > .6 ? H * (o.rz < 0 ? -1 : 1) : Math.round(o.rz / H) * H; o.rx += (tx - o.rx) * e; o.rz += (tz - o.rz) * e; o.wx = o.wz = 0; } const f = Math.exp(-dt * 4.5); o.vx *= f; o.vz *= f; o.wy *= f; if (!o.vy && Math.hypot(o.vx, o.vz) < .25 && Math.abs(o.rz - Math.round(o.rz / 1.5708) * 1.5708) < .03 && (up < .6 || s.h <= 1.6 || !o.hit)) o.st = 2; }
       }
     }
