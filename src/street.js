@@ -38,7 +38,7 @@ const pick = (f, tot) => { let v = R() * tot; for (const s of S) { v -= s[f] || 
 export class Street {
   constructor(w, fx, audio, TR) {
     this.w = w; this.fx = fx; this.audio = audio; this.TR = TR; this.L = []; this.cost = () => { }; this.boom = () => { }; this.mega = () => { }; this.dens = 1; this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'); this.a = new THREE.Vector3(); this.b = new THREE.Vector3(1, 1, 1);
-    for (const s of S) { const m = s.im = new THREE.InstancedMesh(s.g, carMat, s.n); m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(s.n * 3), 3); m.instanceMatrix.array.fill(0); m.frustumCulled = false; m.castShadow = m.receiveShadow = true; m.count = 0; m.visible = false; s.cnt = 0; s.dirty = true; w.scene.add(m); }
+    for (const s of S) { const m = s.im = new THREE.InstancedMesh(s.g, carMat, s.n); m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(s.n * 3), 3); m.instanceMatrix.array.fill(0); m.frustumCulled = false; m.receiveShadow = true; m.castShadow = s.h > 2.4 || s.r > 1; m.count = 0; m.visible = false; s.cnt = 0; s.dirty = true; w.scene.add(m); }
     this.reset();
   }
   reset() { this.L.length = 0; for (const s of S) { s.cnt = 0; s.dirty = true; } this.pc = null; this.wait = 0; this.megaT = 1.5; this.scan = 0; this.jets = []; }

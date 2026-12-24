@@ -53,16 +53,17 @@ function palmGeo() { // ヤシ：曲がった幹と垂れる葉
   for (let i = 0; i < 9; i++) { const a = i * .698 + (i % 2) * .2, c = Math.cos(a), s = Math.sin(a), L = 2.9 + (i % 3) * .3, up = i % 2 ? .9 : .35, at = (u, w, d) => [bend(H) + c * L * u - s * w, H + up * Math.sin(u * 2.4) * 1.1 - 1.9 * u * u + d, s * L * u + c * w], k = [.06, .12 + (i % 3) * .015, .035]; for (const e of [-1, 1]) { const f = [at(0, 0, .05), at(.45, 0, .05), at(1, 0, 0)], g = [at(.12, e * .28, -.12), at(.55, e * .5, -.28)]; const o = e > 0 ? (a, b, c) => { t(a, c, b, k); t(a, b, c, k); } : (a, b, c) => { t(a, b, c, k); t(a, c, b, k); }; o(f[0], f[1], g[0]); o(f[1], g[1], g[0]); o(f[1], f[2], g[1]); } }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(K, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(Q, 3)); return g;
 }
-function treeGeo(con) {
+function treeGeo(con, low) {
   const P = [], K = [], Q = []; const add = (g, r, gg, b, y, jit) => { if (g.index) g = g.toNonIndexed(); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), yy = p.getY(i), z = p.getZ(i), j = 1 + (hash(x * 97, yy * 97, z * 97) - .5) * jit; P.push(x * j, yy * j + y, z * j); if (con < 0) Q.push(0, 0, 0); else { const l = Math.hypot(x, yy * (con ? .5 : 1) + .4, z) || 1; Q.push(x / l, (yy * (con ? .5 : 1) + .4) / l, z / l); } const s = .68 + .4 * Math.min(1, Math.max(0, (yy + y) / 8)); K.push(r * s, gg * s, b * s); } };
   add(new THREE.CylinderGeometry(.14, .24, 2.6, 5, 1, true), .13, .085, .05, 1.3, 0);
   if (con) { add(new THREE.ConeGeometry(1.9, 3.6, 7), .04, .075, .042, 3.2, .3); add(new THREE.ConeGeometry(1.45, 3.1, 7), .045, .085, .046, 5.1, .3); add(new THREE.ConeGeometry(.9, 2.6, 6), .05, .095, .05, 7, .3); }
-  else { add(new THREE.IcosahedronGeometry(1.95, 2), .085, .125, .042, 4.5, .5); add(new THREE.IcosahedronGeometry(1.35, 1).translate(1.15, 0, .5), .10, .145, .05, 5.3, .5); }
+  else { add(new THREE.IcosahedronGeometry(low ? 2.05 : 1.95, low ? 1 : 2), .085, .125, .042, 4.5, .5); add(new THREE.IcosahedronGeometry(1.35, low ? 0 : 1).translate(1.15, 0, .5), .10, .145, .05, 5.3, .5); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(K, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(Q, 3)); return g;
 }
+const clampI = v => Math.max(0, Math.min(3, Math.floor(v)));
 const CG = 64, ckey = (x, z) => (Math.floor(x / CG) + 4e4) * 1e5 + Math.floor(z / CG) + 4e4;
 const segD = (c, x, z) => { if (!c.s) return Math.hypot(x - c.x, z - c.z); const ex = c.x2 - c.x, ez = c.z2 - c.z, t = Math.max(0, Math.min(1, ((x - c.x) * ex + (z - c.z) * ez) / (ex * ex + ez * ez || 1))); return Math.hypot(x - c.x - ex * t, z - c.z - ez * t); };
-const treeG = [treeGeo(0), treeGeo(1), palmGeo()], treeT = v => v < 0 ? 1 : v > 5 ? 2 : 0, treeS = v => Math.abs(v > 5 ? v - 10 : v), treeMat = simple({ vertexColors: true }, `float leaf=step(.09,max(vColor.g-vColor.r,0.)*3.+step(vColor.r,vColor.g)*.1), dd=length(cameraPosition-vWP), nr=1.-smoothstep(30.,140.,dd);
+const treeG = [treeGeo(0), treeGeo(1), palmGeo()], treeL = [treeGeo(0, 1), treeG[1], treeG[2]], treeT = v => v < 0 ? 1 : v > 5 ? 2 : 0, treeS = v => Math.abs(v > 5 ? v - 10 : v), treeMat = simple({ vertexColors: true }, `float leaf=step(.09,max(vColor.g-vColor.r,0.)*3.+step(vColor.r,vColor.g)*.1), dd=length(cameraPosition-vWP), nr=1.-smoothstep(30.,140.,dd);
   float q=vn(vWP.xy*4.3+vWP.z*3.1)*.6+vn(vWP.zy*8.7+vWP.x*5.)*.4; if(leaf>.5&&nr>0.&&q<(1.-smoothstep(.0,.75,abs(dot(N,V))))*.72*nr) discard;
   diffuseColor.rgb*=(.7+.6*vn(vWP.xz*.21))*mix(1.,.45+1.05*q,leaf*(.35+.65*nr));  totalEmissiveRadiance+=diffuseColor.rgb*pow(max(dot(-V,uSun),0.),4.)*1.2*smoothstep(0.,.1,uSun.y);`, 'tree');
 
@@ -81,7 +82,11 @@ export class World {
   ll(x, z) { return toLL(this.ox + x / this.k, this.oy + z / this.k); }
 
   /* 地形 LOD（四分木） */
+  treeLod(cam) { // 遠い木は簡単な形にし、影は届く範囲だけ
+    for (const c of this.cells.values()) if (c.trees) for (const im of c.trees) { const b = im.boundingSphere, d = Math.hypot(b.center.x + c.ox - cam.x, b.center.y - cam.y, b.center.z + c.oz - cam.z) - b.radius, g = d < 45 ? treeG[im.kind] : d > 60 ? treeL[im.kind] : im.geometry; if (im.geometry !== g) im.geometry = g; im.castShadow = d < 230 * Math.max(1, this.alt / 100); }
+  }
   update(cam, dirX, dirZ) {
+    if (this.eye) this.treeLod(this.eye);
     this.frame++; const k = this.k, want = [], show = new Set(), mx = this.ox + cam.x / k, my = this.oy + cam.z / k, alt = Math.max(0, cam.y - this.heightAt(cam.x, cam.z)); this.alt = alt;
     const now = this.frame, rec = (z, x, y) => {
       const s = k / 2 ** z, x0 = (x / 2 ** z - this.ox) * k, z0 = (y / 2 ** z - this.oy) * k, dx = Math.max(x0 - cam.x, 0, cam.x - x0 - s), dz = Math.max(z0 - cam.z, 0, cam.z - z0 - s), d = Math.hypot(dx, dz, alt * .9);
@@ -136,10 +141,11 @@ export class World {
       }
       if (r.trees.length) {
         c.trees = []; const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
-        for (let type = 0; type < 3; type++) {
-          const L = []; for (let i = 0; i < r.trees.length; i += 4) if (treeT(r.trees[i + 3]) === type) L.push(i); if (!L.length) continue;
+        const G = new Map(), sq = this.k / 65536 / 2; for (let i = 0; i < r.trees.length; i += 4) { const g = treeT(r.trees[i + 3]) * 1e4 + clampI(r.trees[i] / sq) * 10 + clampI(r.trees[i + 2] / sq); G.has(g) ? G.get(g).push(i) : G.set(g, [i]); } // 約 250m 四方ごとに分け、見えない分と遠い分を省く
+        for (const [g, L] of G) {
+          const type = Math.floor(g / 1e4);
           const im = new THREE.InstancedMesh(treeG[type], treeMat, L.length); L.forEach((i, j) => { const a = treeS(r.trees[i + 3]); im.setMatrixAt(j, m4.compose(p.set(r.trees[i], r.trees[i + 1] - .2, r.trees[i + 2]), q.setFromAxisAngle(Y, i), s.set(a, a * (.9 + hash(i) * .3), a))); });
-          im.position.set(c.ox, 0, c.oz); im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); this.group.add(im); c.trees.push(im);
+          im.position.set(c.ox, 0, c.oz); im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); im.kind = type; this.group.add(im); c.trees.push(im);
         }
       }
       if (old) { this.freeCell(old); } this.cells.set(key, c);
@@ -229,6 +235,7 @@ export class World {
   *cellsIn(x, z, r) { const s = this.k / 65536; for (const c of this.cells.values()) { if (!c.n) continue; const m = c.maxR + r; if (x > c.ox - m && x < c.ox + s + m && z > c.oz - m && z < c.oz + s + m) yield c; } }
   near(x, z, r) { const o = []; for (const c of this.cellsIn(x, z, r)) { const m = c.meta, X = x - c.ox, Z = z - c.oz; for (let i = 0; i < c.n; i++) { const a = i * 16, dx = m[a + 4] - X, dz = m[a + 5] - Z, q = m[a + 6] + r; if (dx * dx + dz * dz < q * q) o.push([c, i]); } } return o; }
 
+  cam(o, d, max, skipGround) { return this.ray(o, d, max, skipGround); }
   ray(o, d, max, skipGround) { // 建物と地形へのレイキャスト
     let T = max, hit = null; const s = this.k / 65536, dh = d.x * d.x + d.z * d.z;
     for (const c of this.cells.values()) {

@@ -52,10 +52,11 @@ export function patch(mat, { vHead = '', vMain = '', vPos = '', head = '', body 
 }
 
 /* 建物：窓・ガラス反射・夜の灯り・断面をすべて手続き的に描く */
-export const buildingMat = patch(new THREE.MeshLambertMaterial(), {
-  key: 'bld', vHead: 'attribute vec4 aCol; attribute vec4 aInfo; attribute vec2 aUv; varying vec3 vC; varying vec4 vI; varying vec2 vU;', vMain: 'vC=aCol.rgb; vI=aInfo; vU=aUv;',
+export const buildingMat = patch(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, shadowSide: THREE.BackSide }), {
+  key: 'bld', vHead: 'attribute vec4 aCol; attribute vec4 aInfo; attribute vec2 aUv; varying vec3 vC; varying vec4 vI; varying vec2 vU;', vMain: 'vC=aCol.rgb; vI=aInfo; vU=aUv; if(dot(vWN,cameraPosition-vWP)<0.) gl_Position=projectionMatrix*vec4(mvPosition.xyz*1.004,1.);',
   head: `varying vec3 vC; varying vec4 vI; varying vec2 vU;
-  float bx(float x,float a,float b,float w){ return smoothstep(a-w,a+w,x)*(1.-smoothstep(b-w,b+w,x)); }`,
+  float bx(float x,float a,float b,float w){ return smoothstep(a-w,a+w,x)*(1.-smoothstep(b-w,b+w,x)); }
+  float off0(float s){ return s>.5?1.:0.; }`,
   body: `
   vec3 base=pow(vC,vec3(2.2)); float sty=floor(vI.x+.5), seed=floor(vI.y+.5)/255.; vec3 emi=vec3(0.);
   if(vI.z<.5){
@@ -99,10 +100,10 @@ export const buildingMat = patch(new THREE.MeshLambertMaterial(), {
       vec3 gn=normalize(N+(vec3(r1,r2,h12(id+3.))-.5)*.035*(1.-fade)); vec3 R=reflect(-V,gn); R.y=abs(R.y);
       float fr=.16+.84*pow(1.-max(dot(V,gn),0.),4.); if(sty>1.5&&sty<2.5) fr=max(fr,.38);
       vec3 rc=skyCol(R); float city=smoothstep(.12,.0,R.y)*.55; rc=mix(rc,rc*.35,city);
-      float curtain=step(.62,r1)*(1.-fade)*step(sty,1.5);
+      float curtain=step(.62,r1)*(1.-fade)*step(sty,1.5), kI=gl_FrontFacing?w*(1.-smoothstep(40.,75.,distance(cameraPosition,vWP))):0.; // kI: 近くの窓だけ、奥行きのある室内を描く
       vec3 glass=mix(vec3(.018,.026,.034)+base*.05,vec3(.30,.28,.25),curtain*.5);
-      emi+=w*rc*fr*.8*(1.-curtain*.5); emi+=w*vec3(1.,.86,.62)*pow(max(dot(R,uSun),0.),900.)*14.*smoothstep(-.02,.06,uSun.y);
-      base=mix(base,glass,w*.94);
+      emi+=w*rc*fr*.8*(1.-curtain*.5)*(1.-.5*kI); emi+=w*vec3(1.,.86,.62)*pow(max(dot(R,uSun),0.),900.)*14.*smoothstep(-.02,.06,uSun.y);
+      base=mix(base,glass,w*.94)*(1.-kI);
       // 夜の灯り：1 窓ずつの乱数ではなく「棟→階→部屋の並び」の順に決め、遠くでは大きなむらだけを残す
       float occ=h12(vec2(seed*213.7,sty+4.)), off=step(.5,sty), run=mix(2.,5.,off)+floor(h12(vec2(seed*57.,id.y))*3.);
       vec2 grp=vec2(floor((id.x+floor(h12(vec2(id.y,seed*71.))*7.))/run),id.y);
@@ -110,7 +111,19 @@ export const buildingMat = patch(new THREE.MeshLambertMaterial(), {
       float g=step(1.-pr*mix(.9,1.25,off),h12(grp+seed*37.1)), one=step(1.-pr*.10,r2); float near=max(max(g*step(.04,r1),one),flr);
       float far=pr*.95+flr*.4*(1.-smoothstep(.5,1.4,fw.y)); float lit=mix(near,far,fade); if(id.y<.5) lit=max(lit,.5*step(.3,occ)+.12);
       float tone=h12(vec2(seed*17.3,9.)); vec3 lc=mix(vec3(1.,.60,.29),vec3(.86,.90,.92),clamp((off>.5?tone*tone*.95:tone*.25)+(h12(grp+5.)-.5)*.22,0.,1.));
-      float hb=h12(grp+11.), inn=mix(.38+.75*f.y*f.y+.22*vn(vec2(p.x*3.,p.y*2.)+seed*9.),.72,fade), lev=mix(.10+.40*hb*hb,.21,fade); emi+=w*lit*lc*uNight*lev*inn*(sty>2.5?.45:.9);
+      float hb=h12(grp+11.), inn=mix(.38+.75*f.y*f.y+.22*vn(vec2(p.x*3.,p.y*2.)+seed*9.),.72,fade), lev=mix(.10+.40*hb*hb,.21,fade); emi+=w*lit*lc*uNight*lev*inn*(sty>2.5?.45:.9)*(1.-kI);
+      if(kI>.01){ // 視差：板 1 枚の奥に、視線と箱の交点から部屋を描く
+        float gn2=bw<2.2?3.:bw<3.?2.:1., rid=floor(id.x/gn2), RW=bw*gn2, h0=h12(vec2(rid*3.1+seed*83.,id.y*1.7)), h1=h12(vec2(id.y*2.3+seed*19.,rid)), D=2.4+h1*2.2;
+        vec3 d=vec3(dot(V,vec3(N.z,0.,-N.x)),-V.y,max(dot(V,N),.07)), a=vec3((id.x-rid*gn2+f.x)*bw,f.y*fh,0.); d.xy+=step(abs(d.xy),vec2(1e-4))*1e-3;
+        vec3 tt=vec3(((d.x>0.?RW:0.)-a.x)/d.x,((d.y>0.?fh-.12:0.)-a.y)/d.y,D/d.z); float t=min(max(tt.x,0.),min(max(tt.y,0.),tt.z)); vec3 h=a+d*t, wc=mix(vec3(.62,.52,.38),mix(vec3(.45,.55,.56),vec3(.60,.58,.54),h1),step(.45,h0)), c;
+        if(t==tt.z){ c=wc*.8; vec2 g=vec2(h.x/.95+h0*7.,h.y/.8); float k=h12(floor(g)+h0*31.); vec2 e=abs(fract(g)-.5); if(k>.62&&max(e.x,e.y)<.36&&h.y>.8) c=(.5+.5*cos(6.28*(k*6.+vec3(0.,.33,.67))))*.45; } // 奥の壁と額・棚
+        else if(t==tt.x) c=wc*.62; else c=d.y<0.?mix(vec3(.30,.19,.11),vec3(.33,.32,.31),step(.5,off0(sty)))*(.8+.3*step(.5,fract(h.x*1.6))):vec3(.6)*(1.+3.*uNight*step(abs(h.x-RW*.5),.4)*step(abs(h.z-D*.5),.5));
+        float tz=D*.48/d.z; if(tz<t){ vec2 b=a.xy+d.xy*tz; float n=floor(b.x/.78), k=h12(vec2(n+rid*9.,id.y+seed*61.)), x=fract(b.x/.78)-.5, m=k>.84?max(step(length(vec2(x*.78,b.y-1.56)),.12),step(abs(x),.27)*step(b.y,1.42)):step(b.y,k<.55?.45+k*1.5:0.)*step(abs(x),.47); if(m>.5){ vec3 o=.5+.5*cos(6.28*(k*7.+vec3(0.,.3,.6))); c=mix(vec3(.30,.22,.15),o*.5,.55)*(.75+.35*step(.5,fract(b.y*2.7))); h.z=D*.48; } } // 家具と人影
+        float on=lit*uNight; vec3 li=mix(vec3(.46,.48,.50),vec3(.012,.016,.028),uNight)*exp(-h.z*.42)+on*lc*(.35+.55*hb)*(.65+.35*h.y/fh); c*=li;
+        float s=clamp((f.x-q.x)/(q.y-q.x),0.,1.), v=clamp((f.y-q.z)/(q.w-q.z),0.,1.), cw=r2>.4?.07+.17*r1:0.; vec3 cc=mix(vec3(.80,.77,.70),.45+.4*cos(6.28*(h0+vec3(0.,.33,.67))),step(.55,h1)*.6), cl=mix(vec3(.42),vec3(.012,.014,.02),uNight)+on*lc*.32;
+        if(min(s,1.-s)<cw) c=cc*cl*(.72+.28*sin(f.x*bw*46.)); else if(r1>.72&&v>1.-(r1-.72)*2.2) c=cc*cl*(.85+.15*step(.25,fract(a.y*9.))); // カーテンとすだれ
+        float fr2=min(min(s,1.-s)*(q.y-q.x)*bw,min(v,1.-v)*(q.w-q.z)*fh); if(min(fr2,abs(s-.5)*(q.y-q.x)*bw)<.035) c=mix(vec3(.30),vec3(.02),uNight); // 窓枠
+        emi+=kI*c; }
     }
     if(sty>4.5&&sty<5.5){ vec2 p=vec2(vU.x/3.4,vU.y/3.5), f=fract(p), w=fwidth(p)*.7+.085; float dg=min(abs(f.x-f.y),abs(f.x+f.y-1.)); if(dg>w.x*.8&&min(f.y,1.-f.y)>w.y*.6&&min(f.x,1.-f.x)>w.x*.6) discard; emi+=base*vec3(1.,.62,.3)*uNight*.4; }
     base*=mix(.62,1.,smoothstep(-1.,9.,vU.y));
@@ -125,11 +138,13 @@ export const buildingMat = patch(new THREE.MeshLambertMaterial(), {
     base=abs(N.y)>.5?vec3(.26,.25,.235)*(.6+.7*n):mix(rm*(.5+.6*n),vec3(.40,.38,.35)*(.6+.5*n),sl);
     float bar=step(.92,h12(floor(vU*vec2(5.,1.2)))); base=mix(base,vec3(.16,.07,.04),bar*.5);
   }
-  diffuseColor.rgb=base; totalEmissiveRadiance+=emi;`
+  diffuseColor.rgb=base; totalEmissiveRadiance+=emi;
+  if(!gl_FrontFacing){ diffuseColor.rgb=vec3(.05,.046,.042); totalEmissiveRadiance=vec3(0.); } // 裏側は暗く塗りつぶす
+  `
 });
 
 export function groundMat(map, glow, uni) {
-  const m = new THREE.MeshLambertMaterial(); m.userData.uniforms = { tMap: { value: map }, tGlow: { value: glow } };
+  const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, shadowSide: THREE.BackSide }); m.userData.uniforms = { tMap: { value: map }, tGlow: { value: glow } };
   return patch(m, {
     key: 'gnd', vHead: 'attribute vec2 aUv; attribute float aDm; varying vec2 vU; varying float vDm;', vMain: 'vU=aUv; vDm=aDm;',
     head: `uniform sampler2D tMap,tGlow; varying vec2 vU; varying float vDm;
@@ -164,7 +179,9 @@ export function groundMat(map, glow, uni) {
     }
     vec2 lp=vWP.xz/26.; float spot=exp(-dot(fract(lp)-.5,fract(lp)-.5)*9.); 
     emi+=(1.-water)*gl*uNight*vec3(1.,.55,.22)*(dist<2500.?mix(.24+.75*spot*spot,.6,smoothstep(700.,2500.,dist)):.6)*(.35+c*4.);
-    diffuseColor.rgb=c; totalEmissiveRadiance+=emi; }`
+    diffuseColor.rgb=c; totalEmissiveRadiance+=emi;
+    if(!gl_FrontFacing){ diffuseColor.rgb=vec3(.06,.046,.035); totalEmissiveRadiance=vec3(0.); } // 裏側は暗く塗りつぶす
+    }`
   });
 }
 

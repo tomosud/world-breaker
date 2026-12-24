@@ -70,6 +70,6 @@ export const G = {
 };
 for (const id in G) G[id].id = id;
 export const propMat = patch(new THREE.MeshLambertMaterial({ vertexColors: true }), {
-  key: 'prop', vHead: 'attribute float aK; varying float vK; uniform float uClR; uniform float uTime;', vMain: 'vK=aK;\n#ifdef USE_INSTANCING_COLOR\nvColor.rgb=min(color.r,min(color.g,color.b))>.99?instanceColor.rgb:color.rgb;\n#endif\n', head: 'varying float vK;', vPos: FADE.replace('transformed*=', 'if(aK>7.5&&aK<8.5) transformed.z+=sin(uTime*2.3+ic.x+ic.z+position.x*.8)*.05*clamp(.3-position.y,0.,1.); transformed*='),
+  key: 'prop', vHead: 'attribute float aK; varying float vK; uniform float uClR; uniform float uTime;', vMain: 'vK=aK;\n#ifdef USE_INSTANCING_COLOR\nvColor.rgb=min(color.r,min(color.g,color.b))>.99?instanceColor.rgb:color.rgb;\n#endif\n', head: 'varying float vK;', vPos: FADE.replace('smoothstep(.5,1.7,', 'smoothstep(.9,2.3,').replace('transformed*=', 'if(aK>7.5&&aK<8.5) transformed.z+=sin(uTime*2.3+ic.x+ic.z+position.x*.8)*.05*clamp(.3-position.y,0.,1.); transformed*='),
   body: `if(vK>8.5) totalEmissiveRadiance+=vColor.rgb*(.12+uNight*1.15)*(.6+.4*max(dot(N,V),0.)); else if(vK>5.5&&vK<6.5) totalEmissiveRadiance+=vColor.rgb*2.2; else if(vK<1.5&&vK>.5) totalEmissiveRadiance+=vColor.rgb*(.25+uNight*2.4); else if(vK<4.5) totalEmissiveRadiance+=skyCol(reflect(-V,N))*(vK>2.5?.2:.07);`
 }); propMat.userData.uniforms = { uClR: uR };
