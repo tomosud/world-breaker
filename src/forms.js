@@ -71,7 +71,7 @@ function loft(mb, P, F, r, prof, o = {}) {
     }
     if (roof) sl += ds; else sl = 0; A = D;
   }
-  const [s, , m = {}] = prof[prof.length - 1]; if (s > .01) { // 平らな天面
+  const [s, , m = {}] = prof[prof.length - 1]; if (s > .01 && !m.none) { // 平らな天面
     mb.kind = 1; mb.style = m.st ?? 6; mb.seed = m.sd ?? 0; if (m.c) mb.color(...m.c); const f = A.flatMap(a => [a[0], a[2]]), T = earcut(f), b = mb.nv; for (const a of A) mb.v(a[0], a[1], a[2], 0, 1, 0, a[0], a[2]);
     for (let i = 0; i < T.length; i += 3) { const [a, c, d] = [T[i], T[i + 1], T[i + 2]], w = (f[c * 2 + 1] - f[a * 2 + 1]) * (f[d * 2] - f[a * 2]) - (f[c * 2] - f[a * 2]) * (f[d * 2 + 1] - f[a * 2 + 1]); w > 0 ? mb.tri(b + a, b + c, b + d) : mb.tri(b + a, b + d, b + c); }
   }
@@ -147,12 +147,24 @@ export function shape(mb, f, R, b, y0, gy, C, RC, q, wst) { // 戻り値 false �
   }
   if (f.f === 'roof') {
     const rs = f.rs, cr = tc || (f.st === 8 ? C : RC), m = wall(C, f.st || wst), md = cap(cr); let rh = f.rh; if (!rh) rh = /dome|onion|cone|conical|tent/.test(rs) ? Math.min(H * .75, W * (/onion|cone|conical|tent/.test(rs) ? 1.6 : 1)) : Math.min(H * .45, W * (/pyram/.test(rs) ? .8 : .6)); rh = clamp(rh, .5, H); const wt = top - rh, y = b.mh ? base : y0, pre = wt > y + .2 ? [[1, y, m]] : [];
+    if (f.hut && L < 9) { const Q = ngon(F.x, F.z, Math.min(L, W * 1.25) * .98, 10), t = tile(cr), yurt = f.hut === 2; loft(mb, Q, { ...F, L: W, W }, 0, [[1, y, m], ...(yurt ? [[1, wt, t], [.6, wt + rh * .66, t], [.16, top, md]] : [[1, wt, cap([92, 70, 48])], [1.24, wt - .3, t], [.5, wt + rh * .56, t], [0, top, t]])], O); return true; } // 丸い小屋と天幕
     if (/dome|onion|round$|cone|conical|tent|pyram/.test(rs)) { const pr = /dome/.test(rs) || (rs === 'round' && W / L > .75) ? dome(wt, rh, md) : /onion/.test(rs) ? dome(wt, rh, md, .16, 9) : rs === 'round' ? null : [[1, wt, /pyram|tent/.test(rs) ? tile(cr) : md], [0, top, md]]; if (pr) { loft(mb, [...r], F, 0, [...pre, ...pr], { gy, smooth: r.length >= 16 && !/pyram/.test(rs) }); return true; } const p2 = dome(wt, rh, md).map(e => [e[0], e[1], md]); loft(mb, P, F, L, [...pre, ...p2], O); return true; }
-    if (/skillion|lean_to/.test(rs)) return false; const gab = /gabled|saltbox|gambrel/.test(rs), hr = gab ? L : /half/.test(rs) ? L - W * .4 : hip; if (gab && !box) return false;
-    const steep = /mansard|gambrel/.test(rs) ? [[.78, wt + rh * .72, gab ? { ...m, st: 6 } : tile(cr)]] : []; loft(mb, P, F, hr, [...pre, [1, wt, gab ? { ...m, st: 6 } : tile(cr)], ...steep, [0, top, tile(cr)]], O); if (gab) slab(mb, F, f.step ? L - .3 : L + .2, W + .3, wt - .1, top + .1, tile(cr), steep.length ? [.78, wt + rh * .72 + .1] : 0);
+    if (/skillion|lean_to/.test(rs)) return false; const ov = f.ov || 0, dp = ov * rh / W, gab = /gabled|saltbox|gambrel/.test(rs), hr = gab ? L : /half/.test(rs) ? L - W * .4 : hip; if (gab && !box) return false;
+    if (/mansard/.test(rs)) { if (pre.length) loft(mb, P, F, hr, [...pre, [1, wt, { none: 1 }]], O); band(mb, P, inset(P, Math.min(1.1, W * .32)), wt, top, { ...tile(cr), sd: rh > 1.9 ? 253 : 254 }, md); return true; } // 急な斜面（屋根窓は模様で描く）と平らな上面
+    if (!gab && !box && bent(P, F, hr)) { if (pre.length) loft(mb, P, F, hr, [...pre, [1, wt, cap([96, 72, 52])]], O); loft(mb, rect(F, 0, 0, L, W), F, hr, [[1 + ov / W, wt - dp, tile(cr)], [0, top, tile(cr)]], O); return true; } // 凹んだ輪郭は、屋根だけ長方形でかぶせる
+    const steep = /mansard|gambrel/.test(rs) ? [[.78, wt + rh * .72, gab ? { ...m, st: 6 } : tile(cr)]] : []; loft(mb, P, F, hr, [...pre, ...(ov && !gab ? [[1, wt, cap([96, 72, 52])], [1 + ov / W, wt - dp, tile(cr)]] : [[1, wt, gab ? { ...m, st: 6 } : tile(cr)]]), ...steep, [0, top, tile(cr)]], O); if (gab) slab(mb, F, f.step ? L - .3 : L + .2 + ov * .6, W + .3 + ov, wt - .1 - dp, top + .1, tile(cr), steep.length ? [.78, wt + rh * .72 + .1] : 0);
     if (f.step) for (const s of [-1, 1]) for (let i = 0; i < 4; i++) { const w = W * (1 - i / 4) + .1, a = wt + rh * i / 4 - .2, u = s * (L - .2), [x, z] = at(F, u, 0); loft(mb, rect(F, u, 0, .22, w), { ...F, x, z, L: .22, W: w }, 0, [[1, a, { ...m, st: 6 }], [1, a + rh / 4 + .5, cap([214, 206, 190])]], O); } return true; // 段つきの破風
   }
   return false;
+}
+const bent = (P, F, r) => { const n = P.length; for (let i = 0; i < n; i += 2) { const j = (i + 2) % n, dx = P[j] - P[i], dz = P[j + 1] - P[i + 1], l = Math.hypot(dx, dz), x = (P[i] + P[j]) / 2, z = (P[i + 1] + P[j + 1]) / 2; if (l < .3) continue; const u = clamp((x - F.x) * F.cs + (z - F.z) * F.sn, -r, r), [a, b] = at(F, u, 0); if (((a - x) * dz - (b - z) * dx) / l > .02) return true; } return false; }; // 棟へ寄せると裏返る辺があるか
+function inset(P, d) { // 内側へ縮める。狭い所で辺が裏返るなら縮め幅を減らす
+  const n = P.length; for (let k = 0; k < 4; k++, d *= .5) { const Q = grow(P, -d); let ok = true; for (let i = 0; i < n && ok; i += 2) { const j = (i + 2) % n, x = P[j] - P[i], z = P[j + 1] - P[i + 1], a = Q[j] - Q[i], b = Q[j + 1] - Q[i + 1], l = Math.hypot(x, z); if (l > .05 && (a * x + b * z < l * .02 || ((P[i] - Q[i]) * z - (P[i + 1] - Q[i + 1]) * x) / l < d * .3)) ok = false; } if (ok) return Q; }
+  return P.slice();
+}
+function band(mb, P, Q, y0, y1, m, c) { // 輪郭 P から内側の Q へ立ち上がる斜面と、平らな上面
+  const n = P.length, sd = mb.seed; mb.kind = 1; mb.style = m.st; mb.seed = m.sd; mb.color(...m.c); let u = 0; for (let i = 0; i < n; i += 2) { const j = (i + 2) % n, dx = P[j] - P[i], dz = P[j + 1] - P[i + 1], l = Math.hypot(dx, dz); if (l < .05) continue; const w = Math.max(.1, ((P[i] - Q[i]) * dz - (P[i + 1] - Q[i + 1]) * dx) / l), h = Math.hypot(w, y1 - y0), k = (y1 - y0) / h, a = [dz / l * k, w / h, -dx / l * k]; const p = mb.v(P[i], y0, P[i + 1], ...a, u, 0), q = mb.v(Q[i], y1, Q[i + 1], ...a, u, h), r = mb.v(Q[j], y1, Q[j + 1], ...a, u + l, h), s = mb.v(P[j], y0, P[j + 1], ...a, u + l, 0); mb.tri(p, q, r); mb.tri(p, r, s); u += l; }
+  mb.color(...c.c); mb.seed = 0; const T = earcut(Q), b = mb.nv; for (let i = 0; i < n; i += 2) mb.v(Q[i], y1, Q[i + 1], 0, 1, 0, Q[i], Q[i + 1]); for (let i = 0; i < T.length; i += 3) { const [a, e, d] = [T[i], T[i + 1], T[i + 2]], w = (Q[e * 2 + 1] - Q[a * 2 + 1]) * (Q[d * 2] - Q[a * 2]) - (Q[e * 2] - Q[a * 2]) * (Q[d * 2 + 1] - Q[a * 2 + 1]); w > 0 ? mb.tri(b + a, b + e, b + d) : mb.tri(b + a, b + d, b + e); } mb.seed = sd;
 }
 function slab(mb, F, L, W, y0, y1, m, mid) { // 切妻の屋根板
   mb.kind = 1; mb.style = m.st; mb.color(...m.c); const s = mb.seed; mb.seed = 254; const S = mid ? [[1, y0], mid, [0, y1]] : [[1, y0], [0, y1]];
@@ -190,4 +202,27 @@ export async function tags(x, y, decode) { // z14 タイル 1 枚ぶんの、形
     }
   }
   C?.put(key, new Response(JSON.stringify(o))).catch(() => { }); return o;
+}
+
+/* ---------- 屋根まわりの小さな部品（1 棟あたり数十頂点まで） ---------- */
+export function grow(r, d) { // 輪郭を外へ d だけ広げる
+  const n = r.length, o = new Float32Array(n), N = i => { const j = (i + 2) % n, x = r[j] - r[i], z = r[j + 1] - r[i + 1], l = Math.hypot(x, z) || 1; return [z / l, -x / l]; }; for (let i = 0; i < n; i += 2) { const a = N((i + n - 2) % n), b = N(i), k = d / Math.max(.35, 1 + a[0] * b[0] + a[1] * b[1]); o[i] = r[i] + (a[0] + b[0]) * k; o[i + 1] = r[i + 1] + (a[1] + b[1]) * k; } return o;
+}
+const spike = (mb, x, z, w, y, h, cs, sn) => { const p = [[-w, -w], [w, -w], [w, w], [-w, w]].map(([a, b]) => [x + a * cs - b * sn, z + a * sn + b * cs]); for (let i = 0; i < 4; i++) { const a = p[i], b = p[(i + 1) & 3], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz), nx = dz / l, nz = -dx / l; mb.tri(mb.v(a[0], y, a[1], nx * .9, .4, nz * .9, 0, 0), mb.v(x, y + h, z, nx * .9, .4, nz * .9, 0, h), mb.v(b[0], y, b[1], nx * .9, .4, nz * .9, l, 0)); } };
+export function parts(mb, F, R, x, h, yw, yt, C, RC, ac, ar, man) { // x: 部品の文字、yw: 壁の上端、yt: 棟
+  const { L, W, cs, sn } = F, has = c => x.includes(c), I = (u, v, s) => [[-s, -s], [s, -s], [s, s], [-s, s]].every(([a, b]) => inPoly(R, ...at(F, u + a, v + b))), box = (u, v, a, b, y0, y1, c) => { const [X, Z] = at(F, u, v); mb.color(...c); mb.box(X, Z, a, b, y0, y1, cs, sn); }, sd = mb.seed, flat = yt <= yw + .1, e = h(51) < .5 ? -1 : 1, g = h(52) < .5 ? -1 : 1; mb.style = 6; mb.kind = 1; mb.seed = 0;
+  const lerpY = v => man ? yt : yw + (yt - yw) * (1 - Math.min(1, Math.abs(v) / W)), dim = (c, k) => c.map(v => Math.min(245, v * k));
+  if (has('c') && !flat && h(53) < .8 && W > 1.6) { const c = h(54) < .6 ? [142, 82, 64] : dim(C, .9), u = e * (L - .75), v = g * W * .22; if (I(u, v, .3)) box(u, v, .32, .42, lerpY(v) - .4, yt + .7, c); if (L > 6 && h(55) < .5 && I(-u, v, .3)) box(-u, v, .32, .42, lerpY(v) - .4, yt + .7, c); }
+  if (has('d') && !man && !flat && W > 2.6 && yt - yw > 1.8) for (let i = 0, n = L > 7 ? 2 : 1; i < n; i++) { const u = n > 1 ? (i ? .45 : -.45) * L : 0, v = g * W * .72, y = lerpY(v); if (!I(u, v * .9, .5)) continue; box(u, v - g * W * .16, .72, W * .2, y - .3, y + 1.35, dim(C, .96)); const q = v + g * (W * .04 + .02), a = at(F, u - .46, q), b = at(F, u + .46, q), m = g < 0 ? [a, b] : [b, a]; mb.kind = 1; mb.color(34, 42, 50); mb.wall(...m[0], ...m[1], y + .2, y + .2, y + 1.15, y + 1.15, 0, 1, y); }
+  if (!flat) { if (has('s') && h(56) < .5 && W > 2.4) box(L * .3 * e, 0, .75, .4, yt - .15, yt + .5, [214, 216, 214]); if (has('t') && h(57) < .3) box(L * .3 * e, 0, .5, .5, yt - .3, yt + 1, [38, 40, 44]); if (has('b') && h(58) < .3) spin(mb, F, F.x, F.z, Math.min(W * .4, 2), [[1, yt - .6, { k: 1, c: RC, sd: 0 }], [.7, yt + .7, { k: 1, c: RC, sd: 0 }], [0, yt + 1.4, { k: 1, c: RC, sd: 0 }]], yt, 7); mb.seed = sd; return; }
+  const r = R[0], y = yw, S = Math.min(W, L);
+  if (has('k') && r.length <= 14) for (let i = 0; i < r.length; i += 2) { const dx = F.x - r[i], dz = F.z - r[i + 1], l = Math.hypot(dx, dz) || 1; mb.color(...dim(C, 1.04)); spike(mb, r[i] + dx / l * .5, r[i + 1] + dz / l * .5, .42, y, 1.15, cs, sn); }
+  if (has('w') && h(59) < .55 && S > 2.8) { const u = e * L * .5, v = g * W * .3; if (I(u, v, 1.2)) { box(u, v, 1.1, 1.1, y, y + 3.6 + h(60) * 2, dim(C, 1.02)); } }
+  if (has('b') && h(61) < .42 && S > 2.2) { const d = { k: 1, c: h(62) < .5 ? dim(C, 1.08) : RC, sd: 0 }, q = Math.min(S * .62, 3.4), [X, Z] = at(F, L > W * 1.7 ? e * L * .4 : 0, 0); if (I(L > W * 1.7 ? e * L * .4 : 0, 0, q * .7)) spin(mb, F, X, Z, q, [[1, y, d], [.86, y + q * .5, d], [.5, y + q * .87, d], [0, y + q, d]], y, 9); }
+  if (has('r') && h(63) < .6) { mb.color(150, 146, 138); for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const u = a * (L - .35), v = b * (W - .35); if (h(64 + a + b * 2) < .8 && I(u, v, .2)) { const [X, Z] = at(F, u, v); spike(mb, X, Z, .17, y, 1.5 + h(66) * 1.6, cs, sn); } } }
+  if (has('s') && h(67) < .6 && S > 1.8) { const u = -e * L * .35, v = g * W * .25; if (I(u, v, .9)) { box(u, v, .85, .32, y + .7, y + 1.3, [222, 224, 222]); const p = [[-.85, .3, .9], [.85, .3, .9], [.85, 1.7, .1], [-.85, 1.7, .1]].map(([a, b, q]) => { const [X, Z] = at(F, u + a, v - g * b); return mb.v(X, y + q, Z, 0, .87, 0, a, b); }); mb.color(30, 44, 74); for (const i of p) { mb.col[i * 4] = 30; mb.col[i * 4 + 1] = 44; mb.col[i * 4 + 2] = 74; } mb.tri(p[0], g > 0 ? p[1] : p[2], g > 0 ? p[2] : p[1]); mb.tri(p[0], g > 0 ? p[2] : p[3], g > 0 ? p[3] : p[2]); } }
+  if (has('t') && h(68) < .7 && S > 1.6) { const u = e * L * .45, v = -g * W * .3; if (I(u, v, .7)) box(u, v, .62, .62, y + .1, y + 1.7, h(69) < .6 ? [36, 38, 42] : h(69) < .8 ? [60, 104, 150] : [196, 198, 196]); }
+  if (has('v') && S > 2.6) { const u = e * L * .32, v = g * W * .18, q = Math.min(S * .34, 3.2); if (I(u, v, q)) box(u, v, q, q * .8, y, y + 2.7, dim(C, .98)); }
+  if (has('l') && S > 2.4) for (const k of [-1, 1]) { const u = k * L * .42, v = -g * W * .45, q = Math.min(S * .24, 2.2); if (h(70 + k) < .75 && I(u, v, q)) box(u, v, q * 1.3, q * .6, y, y + .9 + h(72 + k) * .9, h(74 + k) < .5 ? [70, 104, 52] : [92, 124, 60]); }
+  if (ar > 420 && x.length < 2) { const u = -e * L * .3, v = -g * W * .2; if (I(u, v, 1.2)) box(u, v, 1.4, 1, y, y + 1.8, [176, 178, 178]); } mb.seed = sd;
 }

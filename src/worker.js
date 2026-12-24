@@ -1,8 +1,8 @@
 // 地図タイルの取得・解析・地面の描画・建物メッシュ生成をすべてここで行う
 import earcut from '../vendor/earcut.min.js';
-import { culture, look, climate, ready as regions } from './culture.js';
+import { culture, look, climate, soft, ready as regions } from './culture.js';
 import { MeshBuf, hash, inPoly } from './meshbuf.js';
-import { pick, shape, frame, tags } from './forms.js';
+import { pick, shape, frame, tags, parts, grow } from './forms.js';
 
 let TILES = '';
 /* 標高データの傷を消す：まわりを崖のような段差で囲まれた小さな塊は、周囲の高さで埋める */
@@ -318,13 +318,17 @@ const LANDMARKS = [
   { lat: 48.85826, lon: 2.29450, rot: .785, clear: 75, step: 7, band: 1e4, col: [[128, 104, 78]], dcol: [118, 96, 74], prof: [[0, 62, 13], [28, 48, 11.5], [57, 35, 9.5], [90, 23, 7.5], [115, 17.5, 6.5], [130, 14, 0], [180, 8.5, 0], [276, 4.2, 0], [300, 2, 0], [330, .8, 0]], deck: [[57, 62, 36], [115, 120, 19.5], [274, 280, 7.5]] },
   { lat: 35.71006, lon: 139.81070, rot: .3, clear: 50, step: 14, band: 1e4, col: [[205, 216, 224]], dcol: [186, 200, 212], prof: [[0, 34, 0], [100, 22, 0], [300, 14, 0], [350, 12, 0], [480, 7, 0], [500, 3.4, 0], [634, 1.8, 0]], deck: [[340, 357, 19], [440, 453, 14]] }
 ];
+function slim(r, e) { // ほぼ一直線に並ぶ点を省く。見た目は変わらず、壁の枚数と読み込みが軽くなる
+  if (r.length < 10) return r; const o = [], n = r.length; let px = r[n - 2], py = r[n - 1]; for (let i = 0; i < n; i += 2) { const x = r[i], y = r[i + 1], j = (i + 2) % n, dx = r[j] - px, dy = r[j + 1] - py, l = Math.hypot(dx, dy); if (l > .01 && Math.abs((x - px) * dy - (y - py) * dx) / l < e && (x - px) * dx + (y - py) * dy > 0 && (r[j] - x) * dx + (r[j + 1] - y) * dy > 0 || Math.hypot(x - px, y - py) < e * .7) continue; o.push(x, y); px = x; py = y; }
+  return o.length >= 6 ? o : r;
+}
 function buildings(V, zs, k, tx, ty) { // タイル単位で 1 度だけ整形
   if (V._b) return V._b;
   const m = k / 2 ** zs / EXT, B = [], HO = V._o = []; let n = 0;
   for (const f of V.building || []) {
     if (f.type !== 3) continue; const hide = f.p.hide_3d; let cur = null;
-    for (const r of f.g) {
-      const a = areaOf(r);
+    for (const r0 of f.g) {
+      const r = hide ? r0 : slim(r0, .22 / m), a = areaOf(r);
       if (a > 0) {
         n++; cur = null; if (a * m * m < 6 || r.length < 6) continue;
         let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < r.length; i += 2) { x0 = Math.min(x0, r[i]); x1 = Math.max(x1, r[i]); y0 = Math.min(y0, r[i + 1]); y1 = Math.max(y1, r[i + 1]); }
@@ -401,7 +405,7 @@ function applyTags(V, T, k) {
   const B = [...buildings(V, 14, k, -1, -1), ...V._o], m = k / 16384 / EXT, ch = new Set(), gr = new Map(), note = b => { if (!V._o.includes(b)) ch.add(b.cell); else for (const q of V._b) if (inPoly(b.rings, q.bx, q.by)) ch.add(q.cell); }; for (const b of B) if (!b.br && !b.lm) { const q = b.rings[0]; let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < q.length; i += 2) { x0 = Math.min(x0, q[i]); x1 = Math.max(x1, q[i]); y0 = Math.min(y0, q[i + 1]); y1 = Math.max(y1, q[i + 1]); } b.bx = (x0 + x1) / 2; b.by = (y0 + y1) / 2; const g = (b.bx >> 6) * 1000 + (b.by >> 6); gr.has(g) ? gr.get(g).push(b) : gr.set(g, [b]); }
   for (const t of T) {
     const x = t.x * EXT, y = t.y * EXT, gx = x >> 6, gy = y >> 6; let best = null, bs = 6; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) for (const b of gr.get((gx + i) * 1000 + gy + j) || []) { const d = Math.hypot(b.bx - x, b.by - y) * m; if (d > 5) continue; const s = d + (t.h ? Math.min(4, Math.abs(t.h - b.h)) : 0) + Math.min(5, Math.abs(t.mh - b.mh)) * .9; if (s < bs) { bs = s; best = b; } }
-    if (best) { best.tg = { ...t, rel: t.rel || best.tg?.rel, rc: t.rc && parseColor(t.rc) }; note(best); }
+    if (best) { best.tg = { ...t, rel: t.rel || best.tg?.rel, rc: t.rc && soft(parseColor(t.rc) || [120, 120, 122]) }; note(best); }
   }
   return [...ch];
 }
@@ -443,19 +447,20 @@ async function cell({ x, y, k, level, d = 0, fast }) { // z16 セル
     let gy;
     if (b.br) { const a = H(b.br[0], b.br[1]), c = H(b.br[2], b.br[3]); const g = H(cx, cz); gy = Math.max(g, a + (c - a) * b.t); if (b.pil) lo = g; else lo = gy; if (hasOcean && b.pil) lo -= 30; }
     else { gy = H(cx, cz); const st = Math.max(2, Math.ceil(nn / 6) * 2); for (let i = 0; i < out.length; i += st) lo = Math.min(lo, H(out[i], out[i + 1])); }
-    const y0 = b.mh ? gy + b.mh : Math.min(lo, gy) - 1.5, y1 = gy + b.h, seed = Math.floor(b.q * 255), h2 = hash(b.n, 7), h3 = hash(b.n, 13), ht = b.h - b.mh * 0;
-    let style, C, RC, lk = null, fac = 0; mb.fac = 0;
+    const lk0 = !b.br && !b.lm ? look(cu, b) : null, y0 = b.mh ? gy + b.mh : Math.min(lo, gy) - 1.5, y1 = gy + b.h, seed = Math.floor(b.q * 255), h2 = hash(b.n, 7), h3 = hash(b.n, 13), ht = b.h - b.mh * 0;
+    let style, C, RC, lk = null, fac = 0; mb.fac = 0; mb.trim = 255; const hk = i => hash(b.n, i, 41);
     if (b.br) { style = 4; C = [168, 166, 160]; RC = [92, 93, 96]; }
     else if (b.lm) { style = b.lm === 1 ? 5 : 2; C = b.rgb; RC = b.rgb.map(v => v * .8); }
     else {
-      lk = look(cu, b); style = b.h > 22 && hash(b.n, 23) < lk.res ? 0 : b.h > 55 ? (h2 < .55 ? 2 : 1) : b.h > 22 ? (h2 < .3 ? 1 : h2 < .4 ? 2 : 0) : b.ar > (lk.up >= 17 ? 6000 : 1800) ? 3 : h2 < .12 && b.h > 10 ? 1 : 0;
-      C = style === 2 || (style === 1 && h3 < .5) ? TOWER[Math.floor(h3 * TOWER.length)] : lk.w || cu.own[Math.floor(h3 * cu.own.length)].col; if (typeof C === 'string') C = parseColor(C) || [205, 198, 186];
-      const pc = b.col != null && parseColor(b.col); if (pc) C = pc; else { const j = .92 + h2 * .16; C = C.map(v => Math.min(245, v * j)); }
-      fac = style === 0 ? (b.h < 12 && b.ar < 420 ? lk.lo : lk.mid) : style === 1 && lk.tw[0] > 3 && lk.u < .6 ? 9 : 0; RC = b.h < lk.up + 2 && b.ar < (lk.up >= 17 ? 1700 : 900) && lk.t !== 2 ? lk.r : b.h < 14 && b.ar < 500 ? mixc(lk.r, [165, 162, 156], .35) : mixc([150, 148, 144], [118, 120, 122], h2);
+      lk = lk0; style = lk.T ? (lk.T.f === 37 ? 1 : 0) : b.h > 22 && hash(b.n, 23) < lk.res ? 0 : b.h > 55 ? (h2 < .55 ? 2 : 1) : b.h > 22 ? (h2 < .3 ? 1 : h2 < .4 ? 2 : 0) : b.ar > (lk.up >= 17 ? 6000 : 1800) ? 3 : h2 < .12 && b.h > 10 ? 1 : 0;
+      C = lk.T ? lk.w || cu.own[Math.floor(h3 * cu.own.length)].col : style === 2 || (style === 1 && h3 < .5) ? TOWER[Math.floor(h3 * TOWER.length)] : lk.w || cu.own[Math.floor(h3 * cu.own.length)].col; if (typeof C === 'string') C = soft(parseColor(C) || [205, 198, 186]);
+      const pc = b.col != null && parseColor(b.col); if (pc) C = soft(pc); else { const j = .92 + h2 * .16; C = C.map(v => Math.min(245, v * j)); } if (C[2] < C[1] * .72 && C[0] > C[1] * .9 && C[1] > C[0] * .82) C = [C[0], C[0] * .82, C[2]]; // 黄色は日陰で黄緑に転ぶので山吹寄りに
+      if (lk.T) { mb.trim = lk.a; } fac = lk.T ? lk.T.f : style === 0 ? (b.h < 12 && b.ar < 420 ? lk.lo : lk.mid) : style === 1 && lk.tw[0] > 3 && lk.u < .6 ? 9 : 0; RC = lk.T ? lk.r.map(v => Math.min(245, v * (.93 + h3 * .14))) : b.h < lk.up + 2 && b.ar < (lk.up >= 17 ? 1700 : 900) && lk.t !== 2 ? lk.r : b.h < 14 && b.ar < 500 ? mixc(lk.r, [165, 162, 156], .35) : mixc([150, 148, 144], [118, 120, 122], h2); { const m = Math.max(...RC); if (m < 74) RC = RC.map(v => v + 74 - m); } // 真っ黒な屋根は穴に見えるので少し持ち上げる
+     
     }
     const i0 = mb.ni, rs = ri.length / 2; mb.style = style; mb.seed = seed; mb.kind = 0; mb.color(...C); let rad = 0;
-    const R = b.rings.map(r => {
-      const a = new Float32Array(r.length); for (let i = 0; i < r.length; i += 2) { a[i] = (r[i] - ox) * m; a[i + 1] = (r[i + 1] - oy) * m; }
+    const R = b.rings.map(r0 => {
+      const r = level || b.br ? r0 : slim(r0, .8 / m), a = new Float32Array(r.length); for (let i = 0; i < r.length; i += 2) { a[i] = (r[i] - ox) * m; a[i + 1] = (r[i + 1] - oy) * m; }
       ri.push(pts.length / 2, a.length / 2); for (const v of a) pts.push(v); return a;
     });
     const wx = (cx - ox) * m, wz = (cz - oy) * m; let topY = y1, shaped = 0;
@@ -463,9 +468,9 @@ async function cell({ x, y, k, level, d = 0, fast }) { // z16 セル
       const F = frame(R[0]), q = { ...b, W: F.W, L: F.L, fill: Math.min(1, b.ar / (4 * F.W * F.L || 1)), holes: R.length > 1, own: b.col != null && parseColor(b.col) }, cx_ = context(V, b); if (cx_) { q.ctx = cx_.x; q.top = cx_.top; q.round = cx_.round; } let f = pick(q, lat, lon);
       if (f && !b.known && !b.tg?.h && !b.mh) q.h = /eaves|hall/.test(f.f) ? Math.min(15, Math.max(3.6, F.W * .75 + 2.6)) : f.f === 'church' ? Math.max(6, Math.min(22, F.W * 1.1 + 3)) : f.f === 'mosque' || f.f === 'domed' ? Math.max(6, Math.min(26, F.W * 1.3 + 3)) : f.f === 'shikhara' ? Math.max(6, Math.min(34, F.W * 2.3)) : f.f === 'pagoda' ? Math.max(14, F.W * 5) : q.h; // 高さ不明なら幅から見積もる
       mb.fac = fac;
-      if (!f && !b.mh && R.length === 1 && lk.t !== 2 && b.h < lk.up && b.ar > 25 && b.ar < (lk.up >= 17 ? 1700 : 900) && R[0].length <= 40 && q.fill > (lk.up >= 17 ? .62 : .7)) { const g = q.fill > .8, rh = Math.min(b.known ? b.h * .42 : 7, Math.max(.9, F.W * lk.p)); f = { f: 'roof', rs: lk.t === 3 ? 'mansard' : (lk.t === 0 || lk.t === 4) && g ? 'gabled' : 'hipped', rh: lk.t === 3 ? Math.min(rh, 4.6) : rh, step: lk.t === 4 }; if (!b.known) q.h += f.rh; }
+      if (!f && !b.mh && R.length === 1 && lk.t !== 2 && b.h < lk.up && b.ar > 25 && b.ar < (lk.up >= 17 ? 1700 : 900) && R[0].length <= 40 && q.fill > (lk.up >= 17 ? .62 : .7)) { const g = q.fill > .8, X = lk.T?.x || '', rh = Math.min(b.known ? b.h * (lk.T ? .5 : .42) : 7, Math.max(.9, F.W * lk.p)); f = { f: 'roof', ov: X.includes('e') ? Math.min(1.3, F.W * .3) : 0, hut: lk.t === 5 ? (lk.p < .6 ? 2 : 1) : 0, rs: lk.t === 3 ? 'mansard' : (lk.t === 0 || lk.t === 4) && g ? 'gabled' : 'hipped', rh: lk.t === 3 ? Math.min(rh, 4.6) : rh, step: lk.t === 4 }; if (!b.known) q.h += f.rh; }
       else if (!f && !b.mh && b.h > 38 && style < 3 && R.length === 1 && R[0].length <= 48 && q.fill > .72 && F.W > 7 && !V._o.some(o => o.ar > b.ar * .5 && inPoly(o.rings, b.bx, b.by))) { const T = lk.tw, s = T[0] + T[1] + T[2] + T[3] + T[4]; let u = hash(b.n, 19) * 14; if (u < s) { let i = 0; while ((u -= T[i]) >= 0) i++; f = { f: 'tower', i }; } } // 高層ビルの輪郭にも変化をつける
-      if (f) { const s = shape(mb, f, R, q, y0, gy, C, RC, h2, style) || (q.ctx && q.ctx.rel !== 'any' ? (q.ctx.old ? 'stone' : 'plain') : false); if (s === 'stone') { style = mb.style = 8; if (!q.own) { C = mixc([176, 162, 136], [150, 144, 132], h2); mb.color(...C); } RC = C; } else if (s === 'hall') { style = mb.style = 7; } else if (s === 'plain') { style = mb.style = 9; if (!q.own) { C = mixc([222, 208, 180], [196, 184, 164], h2); RC = mixc([150, 152, 150], [168, 150, 128], h2); } } else if (s) { shaped = 256; topY = -1e9; if (f.f !== 'tower' && (f.st !== 0 || f.f !== 'roof')) { const v = mb.idx[i0] * 4; C = [mb.col[v], mb.col[v + 1], mb.col[v + 2]]; } for (let i = i0; i < mb.ni; i++) { const v = mb.idx[i]; topY = Math.max(topY, mb.pos[v * 3 + 1]); rad = Math.max(rad, Math.hypot(mb.pos[v * 3] - wx, mb.pos[v * 3 + 2] - wz)); } style = f.f === 'tower' || (f.f === 'roof' && !f.st) ? style : /pyramid|step|mastaba|shikhara/.test(f.f) ? 8 : /eaves|tenshu|pagoda/.test(f.f) ? 7 : 6; } }
+      if (f) { const s = shape(mb, f, R, q, y0, gy, C, RC, h2, style) || (q.ctx && q.ctx.rel !== 'any' ? (q.ctx.old ? 'stone' : 'plain') : false); if (s === 'stone') { style = mb.style = 8; if (!q.own) { C = mixc([176, 162, 136], [150, 144, 132], h2); mb.color(...C); } RC = C; } else if (s === 'hall') { style = mb.style = 7; } else if (s === 'plain') { style = mb.style = 9; if (!q.own) { C = mixc([222, 208, 180], [196, 184, 164], h2); RC = mixc([150, 152, 150], [168, 150, 128], h2); } } else if (s) { shaped = 256; topY = -1e9; if (lk.T?.x && f.f === 'roof' && !f.st && !f.hut && level) { const rh = Math.max(.5, Math.min(f.rh, q.h)), yt = gy + q.h; parts(mb, F, R, lk.T.x, hk, yt - rh, yt, C, RC, lk.a, b.ar, f.rs === 'mansard'); mb.color(...C); } if (f.f !== 'tower' && (f.st !== 0 || f.f !== 'roof')) { const v = mb.idx[i0] * 4; C = [mb.col[v], mb.col[v + 1], mb.col[v + 2]]; } for (let i = i0; i < mb.ni; i++) { const v = mb.idx[i]; topY = Math.max(topY, mb.pos[v * 3 + 1]); rad = Math.max(rad, Math.hypot(mb.pos[v * 3] - wx, mb.pos[v * 3 + 2] - wz)); } style = f.f === 'tower' || (f.f === 'roof' && !f.st) ? style : /pyramid|step|mastaba|shikhara/.test(f.f) ? 8 : /eaves|tenshu|pagoda/.test(f.f) ? 7 : 6; } }
       mb.kind = 0; mb.seed = seed; if (!shaped) mb.color(...C); mb.style = style; mb.fac = style === 0 || style === 1 ? fac : 0;
     }
     if (!shaped) {
@@ -474,7 +479,8 @@ async function cell({ x, y, k, level, d = 0, fast }) { // z16 セル
       for (let i = 0; i < n; i += 2) { const j = (i + 2) % n, l = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]); mb.wall(r[i], r[i + 1], r[j], r[j + 1], y0, y0, y1, y1, u, u + l, gy); u += l; rad = Math.max(rad, Math.hypot(r[i] - wx, r[i + 1] - wz)); }
     }
     // 屋根
-    const r = R[0]; mb.kind = 1; mb.color(...RC); let gable = false;
+    const cor = lk?.T && !shaped && lk.T.x.includes('p') && R.length === 1 && R[0].length <= 24 ? grow(R[0], .22) : null; if (cor) { mb.style = 6; mb.color(...C.map(v => Math.min(245, v * 1.06))); for (let i = 0, n = cor.length; i < n; i += 2) { const j = (i + 2) % n; mb.wall(cor[i], cor[i + 1], cor[j], cor[j + 1], y1 - .55, y1 - .55, y1 + .35, y1 + .35, 0, 1, y1); } mb.style = style; } // 屋上の縁
+    const r = R[0], yR = cor ? y1 + .35 : y1; mb.kind = 1; mb.color(...RC); let gable = false;
     if (!b.br && !b.lm && !b.mh && r.length === 8 && b.ar < 420 && b.h < Math.min(13, lk.up) && b.ar > 25 && lk.t !== 2 && R.length === 1) {
       const e = [0, 1, 2, 3].map(i => Math.hypot(r[(i * 2 + 2) % 8] - r[i * 2], r[(i * 2 + 3) % 8] - r[i * 2 + 1])), o = e[0] + e[2] > e[1] + e[3] ? 0 : 1, s = (e[1 - o] + e[3 - o]) / 2;
       if (Math.abs(e[0] - e[2]) < e[0] * .3 && s > 3) {
@@ -487,12 +493,13 @@ async function cell({ x, y, k, level, d = 0, fast }) { // z16 セル
       }
     }
     if (!gable) {
-      const flat = [], holes = []; for (const q of R) { if (flat.length) holes.push(flat.length / 2); for (const v of q) flat.push(v); }
-      const T = earcut(flat, holes.length ? holes : undefined), base = mb.nv; for (let i = 0; i < flat.length; i += 2) mb.v(flat[i], y1, flat[i + 1], 0, 1, 0, flat[i], flat[i + 1]);
+      const flat = [], holes = []; for (const q of cor ? [cor] : R) { if (flat.length) holes.push(flat.length / 2); for (const v of q) flat.push(v); }
+      const T = earcut(flat, holes.length ? holes : undefined), base = mb.nv; for (let i = 0; i < flat.length; i += 2) mb.v(flat[i], yR, flat[i + 1], 0, 1, 0, flat[i], flat[i + 1]);
       for (let i = 0; i < T.length; i += 3) { const a = T[i], c = T[i + 1], d = T[i + 2], s = (flat[c * 2 + 1] - flat[a * 2 + 1]) * (flat[d * 2] - flat[a * 2]) - (flat[c * 2] - flat[a * 2]) * (flat[d * 2 + 1] - flat[a * 2 + 1]); s > 0 ? mb.tri(base + a, base + c, base + d) : mb.tri(base + a, base + d, base + c); }
       if (b.mh && T.length < 300) { const b2 = mb.nv; for (let i = 0; i < flat.length; i += 2) mb.v(flat[i], y0, flat[i + 1], 0, -1, 0, flat[i], flat[i + 1]); for (let i = 0; i < T.length; i += 3) { const j = mb.idx, q = mb.ni; mb.tri(b2 + T[i], b2 + T[i + 1], b2 + T[i + 2]); const a = T[i], c = T[i + 1], d = T[i + 2], s = (flat[c * 2 + 1] - flat[a * 2 + 1]) * (flat[d * 2] - flat[a * 2]) - (flat[c * 2] - flat[a * 2]) * (flat[d * 2 + 1] - flat[a * 2 + 1]); if (s > 0) { mb.idx[q + 1] = b2 + d; mb.idx[q + 2] = b2 + c; } } }
       // 屋上の室外機・塔屋
-      if (!b.br && !b.lm && style < 6 && b.h > (lk.tank ? 4 : 9) && b.ar > 90 && level) {
+      if (lk?.T) { if (level && R.length === 1 && (lk.T.x || b.ar > 420)) parts(mb, frame(r), R, lk.T.x, hk, yR, yR, C, RC, lk.a, b.ar); }
+      else if (!b.br && !b.lm && style < 6 && b.h > (lk.tank ? 4 : 9) && b.ar > 90 && level) {
         const e = Math.atan2(r[3] - r[1], r[2] - r[0]), c = Math.cos(e), s = Math.sin(e), cnt = Math.min(5, 1 + Math.floor(b.ar / 260)); mb.style = 4;
         for (let t = 0, d = 0; t < 14 && d < cnt; t++) {
           const a = hash(b.n, t, 1), f = hash(b.n, t, 2), g = hash(b.n, t, 3), x = wx + (a - .5) * rad * 1.3, z = wz + (f - .5) * rad * 1.3, hs = 1 + g * Math.min(3, rad * .16);

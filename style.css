@@ -51,7 +51,12 @@ kbd{font:inherit;opacity:.7;margin-right:7px}
 #goPin{position:absolute;left:50%;bottom:56px;transform:translateX(-50%);padding:13px 24px;font-size:16px}
 #map p{position:absolute;right:24px;top:24px;text-shadow:0 1px 3px #000}
 
-#load{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;background:#101a28;opacity:0;pointer-events:none;transition:opacity .6s;text-align:center;padding:24px}
+#load{position:fixed;inset:0;display:grid;place-content:end center;justify-items:center;gap:14px;background:#0a121c;overflow:hidden;opacity:0;pointer-events:none;transition:opacity .6s;text-align:center;padding:24px 24px 13vh}
+#loadMap{position:absolute;left:0;top:0;max-width:none;transform-origin:0 0;will-change:transform}
+#loadPin{position:absolute;left:-9px;top:-9px;width:18px;height:18px;border-radius:50%;background:var(--hot);border:3px solid #fff;box-sizing:border-box}#loadPin:after{content:'';position:absolute;inset:-3px;border-radius:50%;border:2px solid var(--hot);animation:ping 1.5s ease-out infinite}
+@keyframes ping{from{transform:scale(1);opacity:1}to{transform:scale(4.5);opacity:0}}
+#load>div{position:relative;text-shadow:0 1px 4px #0a121c,0 0 14px #0a121c}
+@media (prefers-reduced-motion:reduce){#loadPin:after{animation:none}}
 #load.on{opacity:1;transition:none}[data-mode=menu] #load.on{padding-left:434px}
 #loadName{font-size:34px;font-weight:800}#loadSub{color:var(--dim)}
 .bar{width:260px;height:3px;background:rgba(255,255,255,.15)}#loadBar{display:block;height:100%;background:var(--hot);transform-origin:left;transform:scaleX(0);transition:transform .3s}

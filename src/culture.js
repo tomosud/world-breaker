@@ -1,5 +1,6 @@
 // 地域の特色を決める。土台は国・州ごとの表（regions.json：実際の建物の屋根形・素材・色の集計と、気候の平年値。tools/build-regions.py で作成）。
 // そこへ、その場の地図から分かる「道や店の名前の言葉」「登録された壁の色」「建物の詰まり具合」を重ねる
+import { styles } from './styles.js';
 import { hash } from './meshbuf.js';
 const hex = s => s.split(' ').map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
 
@@ -88,12 +89,13 @@ export function climate(lat, lon) { // dry 乾燥 0–1, cold 最寒月の気温
   if (!REG) { const a = Math.abs(lat); return { dry: 0, cold: 27 - Math.max(0, a - 15) * .75 }; } const v = Math.max(0, Math.min(178.99, 89.5 - lat)), u = lon + 179.5, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j; let d = 0, c = 0;
   for (const [a, b, w] of [[0, 0, (1 - f) * (1 - g)], [1, 0, f * (1 - g)], [0, 1, (1 - f) * g], [1, 1, f * g]]) { const q = REG.C[(j + b) * 360 + wrap(i + a, 360)]; d += (q >> 4) * w; c += (q & 15) * w; } return { dry: d / 15, cold: c * 52 / 15 - 25 };
 }
-const pal = a => { if (!a) return null; const o = []; let t = 0; for (let i = 1; i < a.length; i += 2) { t += a[i + 1]; o.push([[0, 2, 4].map(k => parseInt(a[i].slice(k, k + 2), 16)), t]); } return { k: a[0] / 100, o, t }; };
+export const soft = c => { if (c[2] < c[1] * .62 && c[0] >= c[1] * .92 && c[1] > c[0] * .84) c = [c[0], c[0] * .84, c[2]]; /* 純粋な黄色は日陰で黄緑に見えるので山吹へ寄せる */ const l = c[0] * .3 + c[1] * .55 + c[2] * .15, d = Math.max(...c) - Math.min(...c), k = d > 84 ? (84 + (d - 84) * .12) / d : 1, L = l < 72 ? 60 + l / 6 : l; return c.map(v => Math.max(38, Math.min(248, 10 + .95 * (L + (v - l) * k)))); }; // 地図に登録された真っ黒や原色を、実際の塗装らしい濃さへ寄せる
+const pal = a => { if (!a) return null; const o = []; let t = 0; for (let i = 1; i < a.length; i += 2) { t += a[i + 1]; o.push([soft([0, 2, 4].map(k => parseInt(a[i].slice(k, k + 2), 16))), t]); } return { k: a[0] / 100, o, t }; };
 const draw = (P, u) => { u *= P.t; for (const [c, t] of P.o) if (u < t) return c; return P.o[0][0]; };
 const FACE = [3, 2, 6, 12, 10, 11, -1, -1], TINT = [hex('#9c5a48 #a86a54 #8a4c3e #b57a60 #7f4a3e'), null, null, hex('#b8ac98 #a89c88 #c8b89c #9a9084'), hex('#a8b0b4 #8fa0a8 #b8b4a8 #7f98a0 #b0886c'), hex('#b88054 #a87048 #c49064 #cca074'), null, null]; // 素材 → 外壁と色
 
 export function culture(V, lat, lon, B, m) { // z14 タイルごとに 1 度だけ
-  if (V._cu) return V._cu; const { dry, cold } = climate(lat, lon), rg = regionAt(lat, lon), S = {}, add = (k, v) => { S[k] = (S[k] || 0) + v; }, N = [...(V._n || [])]; for (const f of V.poi || []) if (f.p.name) N.push(f.p.name); for (const f of V.place || []) if (f.p.name) N.push(f.p.name);
+  if (V._cu) return V._cu; const { dry, cold } = climate(lat, lon), rg0 = regionAt(lat, lon), rg = rg0?.[0] === 'GE' ? ['GE', '', 'ka'] : rg0 /* ジョージア国の集計には米国の州が混じるので使わない */, S = {}, add = (k, v) => { S[k] = (S[k] || 0) + v; }, N = [...(V._n || [])]; for (const f of V.poi || []) if (f.p.name) N.push(f.p.name); for (const f of V.place || []) if (f.p.name) N.push(f.p.name);
   const st = Math.max(1, Math.floor(N.length / 500)); let kana = 0; for (let i = 0; i < N.length; i += st) { const s = N[i]; let hit = 0; for (const [k, r] of SCRIPT) if (r.test(s)) { add(k, 1.6); if (k === 'ja') kana++; hit = 1; break; } if (!hit) for (const [k, r] of WORD) if (r.test(s)) { add(k, 1); break; } }
   if (kana > 2 && S.zh) { S.ja += S.zh; S.zh = 0; } // 漢字だけの名前も、かなが混じる街なら日本語とみなす
   let ar = 0, n = 0, cov = 0; const own = []; for (const b of B) { if (b.br || b.lm || b.mh > 1) continue; n++; cov += b.ar; if (b.h < 14 && b.ar < 900) ar += b.ar; if (b.col != null && own.length < 400) own.push(b); }
@@ -103,9 +105,16 @@ export function culture(V, lat, lon, B, m) { // z14 タイルごとに 1 度だ�
   if (!Object.values(S).some(v => v > 0)) add(dry > .5 ? 'ar' : Math.abs(lat) < 25 ? 'hot' : 'cool', 1);
   const T = Object.entries(S).filter(e => K[e[0]] && e[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 3), sum = T.reduce((a, e) => a + e[1], 0) || 1; let L = T.filter(e => e[1] > sum * .12).map(e => [e[0], e[1] / sum]); const s2 = L.reduce((a, e) => a + e[1], 0) || 1; L = L.map(e => [e[0], e[1] / s2]);
   if (rg) { const f = K[rg[2]] ? rg[2] : 'cool'; L = [[f, .86], ...L.filter(e => e[0] !== f && e[0] !== 'us' && e[0] !== 'hot').map(e => [e[0], e[1] * .14])]; } // 土台は国・州、言葉で少し混ぜる（移民街や旧市街の名残）
-  const t2 = L.reduce((a, e) => a + e[1], 0); return V._cu = { L: L.map(e => [K[e[0]], e[1] / t2]), id: L[0][0], own, dry, cold: Math.max(0, Math.min(1, (2 - cold) / 16)), dens, rf: rg?.[3], mt: rg?.[4], pw: pal(rg?.[5]), pr: pal(rg?.[6]) };
+  const t2 = L.reduce((a, e) => a + e[1], 0); return V._cu = { L: L.map(e => [K[e[0]], e[1] / t2]), id: L[0][0], own, dry, cold: Math.max(0, Math.min(1, (2 - cold) / 16)), dens, ty: rg && styles(rg[0], rg[1], lat, lon), rf: rg?.[3], mt: rg?.[4], pw: pal(rg?.[5]), pr: pal(rg?.[6]) };
 }
 const wpick = (t, u) => { let s = 0; for (const v of t) s += v; u *= s; for (let i = 0; i < t.length; i++) if ((u -= t[i]) < 0) return i; return 0; };
+const ss = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+function typed(C, b, h) { // 国ごとの型から、大きさと街の詰まり具合に合うものを選ぶ。合うものが少なければ汎用のまま
+  if (!C.ty || b.mh || b.br || b.lm) return null; const H = b.h0 ?? b.h, U = Math.max(.12, ss(.03, .15, C.dens)), R = Math.max(.08, 1 - ss(.07, .19, C.dens)), W = []; let s = 0;
+  for (const t of C.ty.T) { const fit = b.ar < (t.hi >= 40 ? 4200 : t.hi > 14 ? 1600 : t.t === 5 ? 170 : 950) && (b.known ? H > t.lo * .78 && H < t.hi * 1.25 : t.lo < 12 && t.hi < 60) && !(t.hi >= 40 && b.ar < 90), w = fit ? t.n * (t.at === 'u' ? U : t.at === 'r' ? R : 1) : 0; s += w; W.push(w); }
+  if (s < 2 || h(31) > s / (s + C.ty.g)) return null; let u = (h(32) < .42 ? hash(b.bx >> 7, b.by >> 7, 9) : h(33)) * s, i = 0; while (i < W.length - 1 && (u -= W[i]) >= 0) i++; const t = C.ty.T[i];
+  if (!b.known && !b.tg?.h) { b.h0 ??= b.h; b.h = t.lo + (Math.min(t.hi, t.lo + (C.dens > .1 ? 9 : 4) + (b.ar > 180 ? 3 : 0)) - t.lo) * b.q ** 1.2; } return t; // 高さが分からない建物は、型の高さから決める
+}
 export function look(C, b) { // 1 棟ごとの見た目。近所どうしは似せ、棟ごとに少しずつ変える
   const n = b.n, block = hash(b.bx >> 7, b.by >> 7, 3), h = i => hash(n, i, 41); let u = h(1) * .7 + block * .3, k = C.L[0][0]; for (const [q, w] of C.L) { k = q; if ((u -= w) < 0) break; }
   const ix = (a, i) => a[Math.floor((h(i) * .6 + hash(b.bx >> 7, b.by >> 7, i) * .4) * a.length) % a.length], flat = C.dry > .55, t = k.t.slice();
@@ -114,6 +123,10 @@ export function look(C, b) { // 1 棟ごとの見た目。近所どうしは似�
   let w = ix(k.w, 5), r = ix(k.r, 7), lo = k.lo[Math.floor(h(10) * k.lo.length)], mid = k.mid[Math.floor(h(11) * k.mid.length)]; if (C.pr && h(13) < C.pr.k) r = draw(C.pr, h(14)); if (C.pw && h(15) < C.pw.k) w = draw(C.pw, h(16));
   if (C.mt && b.h < 30) { let u = h(17) * 170; for (let i = 0; i < 8; i++) { const v = C.mt[i] * (i === 4 ? (b.h < 9 ? .5 : 0) : i === 5 && b.h > 14 ? 0 : 1); if ((u -= v) < 0) { if (FACE[i] > 0) { lo = mid = FACE[i]; if (TINT[i] && h(18) < .8) w = ix(TINT[i], 19); } break; } } } // 実測の壁の素材
   if (lo === 11 && b.h < 14 && w[0] < w[2] + 25) w = ix(TINT[5], 19); if (C.own.length > 12 && h(6) < .5) w = null;
+  if (w && C.ty && h(38) < .5) { let s = 0, i = 0; const A = C.ty.T.filter(t => t.at !== (C.dens > .1 ? 'r' : 'u')); for (const t of A) s += t.n; if (s) { let u = h(39) * s; while (i < A.length - 1 && (u -= A[i].n) >= 0) i++; w = ix(A[i].w, 5); } } // 汎用の形にも、その国の壁の色を半分ほど混ぜる
   if (w && b.h > 22) { const g = (w[0] + w[1] + w[2]) / 3; w = w.map(v => v + (g * 1.04 - v) * (b.h > 45 ? .72 : .4)); } // 大きな建物ほど落ち着いた色に
+  const T = typed(C, b, h); if (T) { // 型どおりの色を基本に、一部は実測の色を残して混ぜる
+    const own = C.own.length > 12 && h(34) < .22, m = !own && C.pw && T.x !== 'k' && h(35) < C.pw.k * .28; return { w: own ? null : m ? draw(C.pw, h(16)) : ix(T.w, 5), r: C.pr && T.t !== 2 && h(36) < C.pr.k * .22 ? draw(C.pr, h(14)) : ix(T.r, 7), a: ix(T.a, 37), t: T.t, p: T.p * (.88 + h(9) * .24), lo: T.f, mid: T.f, up: T.t === 2 ? 0 : Math.max(T.hi * 1.3, b.ar > 850 ? 17 : 7), tw: T.f === 37 ? k.tw : [0, 0, 0, 0, 0], tank: 0, res: 1, u: h(12), T };
+  }
   return { w, r, t: wpick(t, h(8)), p: k.p * (1 + C.cold * .25) * (1 - C.dry * .3) * (.85 + h(9) * .3), lo, mid, up: k.up || (t[0] + t[1] > 25 ? 7 : 0), tw: k.tw, tank: k.tank || flat, res: k.res ?? (k.up >= 17 && b.h < 40 ? .88 : k.mid.includes(8) || k.mid.includes(7) ? .62 : k.mid.includes(4) ? .4 : .12), u: h(12) };
 }

@@ -26,7 +26,7 @@ function cut(P, g) { const o = [], n = P.length; for (let i = 0; i < n; i++) { c
 export class Broken {
   constructor(w, c, i) {
     this.w = w; const m = c.meta, o = i * 16; this.key = w.bkey(c, i); this.ox = c.ox; this.oz = c.oz; this.gy = m[o + 1]; this.y0 = m[o + 2]; this.y1 = m[o + 3]; this.cx = m[o + 4]; this.cz = m[o + 5]; this.rad = m[o + 6];
-    this.C = [m[o + 11] >> 16 & 255, m[o + 11] >> 8 & 255, m[o + 11] & 255]; this.style = m[o + 12]; this.seed = m[o + 13] & 255; const ge = c.mesh?.geometry; this.fac = ge ? ge.attributes.aInfo.array[ge.index.array[m[o + 7]] * 4 + 3] || 0 : 0; const sk = this.sk = w.skin(c, i); this.mh = m[o + 15]; const ar = Math.max(4, m[o + 14]);
+    this.C = [m[o + 11] >> 16 & 255, m[o + 11] >> 8 & 255, m[o + 11] & 255]; this.style = m[o + 12]; this.seed = m[o + 13] & 255; const ge = c.mesh?.geometry; this.fac = ge ? ge.attributes.aInfo.array[ge.index.array[m[o + 7]] * 4 + 3] || 0 : 0; this.trim = ge ? ge.attributes.aCol.array[ge.index.array[m[o + 7]] * 4 + 3] : 255; const sk = this.sk = w.skin(c, i); this.mh = m[o + 15]; const ar = Math.max(4, m[o + 14]);
     this.R = w.rings(c, i).map(r => r.slice()); this.base = this.mh ? this.y0 : this.gy; const H = this.y1 - this.base, r = this.R[0];
     let bl = 0, ang = 0; for (let k = 0; k < r.length; k += 2) { const j = (k + 2) % r.length, a = r[j] - r[k], b = r[j + 1] - r[k + 1], l = a * a + b * b; if (l > bl) { bl = l; ang = Math.atan2(b, a); } }
     const cs = this.cs = Math.cos(ang), sn = this.sn = Math.sin(ang); let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
@@ -52,7 +52,7 @@ export class Broken {
       this.sf = new Map(); const g = sk.g.attributes, A = (n, v, k) => g[n].array[v * g[n].itemSize + k], X = (i, j) => { const p = G(i, j); if (i > 0 && i < nx && j > 0 && j < nz) return p; const a = i === 0 ? a0 - 60 : i === nx ? a1 + 60 : a0 + (i + (hash(i, j, sd) - .5) * .62) * this.sa, b = j === 0 ? b0 - 60 : j === nz ? b1 + 60 : b0 + (j + (hash(i, j, sd + 7) - .5) * .62) * this.sb; return [a * cs - b * sn, a * sn + b * cs]; };
       const own = (i, j) => { let c = this.cols[j * nx + i]; if (c) return c; let bd = 1e9; for (const q of this.list) { const d = (q.i - i) ** 2 + (q.j - j) ** 2; if (d < bd) { bd = d; c = q; } } return c; };
       for (let q = 0; q < sk.idx.length; q += 3) {
-        const v = [sk.idx[q], sk.idx[q + 1], sk.idx[q + 2]], T = v.map(e => [A('position', e, 0), A('position', e, 1), A('position', e, 2), A('normal', e, 0) / 127, A('normal', e, 1) / 127, A('normal', e, 2) / 127, A('aUv', e, 0), A('aUv', e, 1)]), h = [A('aCol', v[0], 0), A('aCol', v[0], 1), A('aCol', v[0], 2), A('aInfo', v[0], 0), A('aInfo', v[0], 1), A('aInfo', v[0], 2), A('aInfo', v[0], 3)];
+        const v = [sk.idx[q], sk.idx[q + 1], sk.idx[q + 2]], T = v.map(e => [A('position', e, 0), A('position', e, 1), A('position', e, 2), A('normal', e, 0) / 127, A('normal', e, 1) / 127, A('normal', e, 2) / 127, A('aUv', e, 0), A('aUv', e, 1)]), h = [A('aCol', v[0], 0), A('aCol', v[0], 1), A('aCol', v[0], 2), A('aInfo', v[0], 0), A('aInfo', v[0], 1), A('aInfo', v[0], 2), A('aInfo', v[0], 3), A('aCol', v[0], 3)];
         const u = T.map(p => (p[0] * cs + p[2] * sn - a0) / this.sa), s = T.map(p => (-p[0] * sn + p[2] * cs - b0) / this.sb), lim = (v, n) => Math.max(0, Math.min(n - 1, v)); for (let j = lim(Math.floor(Math.min(...s) - .35), nz), j1 = lim(Math.floor(Math.max(...s) + .35), nz); j <= j1; j++) for (let i = lim(Math.floor(Math.min(...u) - .35), nx), i1 = lim(Math.floor(Math.max(...u) + .35), nx); i <= i1; i++) {
           const Q = [X(i, j), X(i + 1, j), X(i + 1, j + 1), X(i, j + 1)]; let p = T; for (let e = 0; e < 4 && p.length > 2; e++) { const a = Q[e], b = Q[(e + 1) & 3], dx = b[0] - a[0], dz = b[1] - a[1]; p = cut(p, w => dx * (w[2] - a[1]) - dz * (w[0] - a[0])); } if (p.length < 3) continue;
           const c = own(i, j); if (!c) continue; let lo = 1e9, hi = -1e9; for (const w of p) { lo = Math.min(lo, w[1]); hi = Math.max(hi, w[1]); } const K = v => Math.max(0, Math.min(nl - 1, Math.floor((v - this.base) / this.lh)));
@@ -73,8 +73,8 @@ export class Broken {
   }
   geo(M, rubble) {
     mb.reset(); const nl = this.nl, O = this.org;
-    if (O) for (const [id, L] of this.sf) if (M[id]) for (const [f, h] of L) { mb.color(h[0], h[1], h[2]); mb.style = h[3]; mb.seed = h[4]; mb.kind = h[5]; mb.fac = h[6]; const b = mb.nv; for (const v of f) mb.v(...v); for (let e = 1; e + 1 < f.length; e++) mb.tri(b, b + e, b + e + 1); }
-    mb.style = this.style; mb.seed = this.seed; mb.fac = this.fac;
+    if (O) for (const [id, L] of this.sf) if (M[id]) for (const [f, h] of L) { mb.color(h[0], h[1], h[2]); mb.style = h[3]; mb.seed = h[4]; mb.kind = h[5]; mb.fac = h[6]; mb.trim = h[7]; const b = mb.nv; for (const v of f) mb.v(...v); for (let e = 1; e + 1 < f.length; e++) mb.tri(b, b + e, b + e + 1); }
+    mb.style = this.style; mb.seed = this.seed; mb.fac = this.fac; mb.trim = this.trim;
     for (const c of this.list) for (let k = 0; k < nl; k++) {
       if (!M[c.n * nl + k]) continue;
       for (const p of c.P) for (let e = 0, n = p.length; e < n; e += 3) {

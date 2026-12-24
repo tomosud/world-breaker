@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { U, skyMat, Post, simple } from './shaders.js';
-import { World, Pool } from './world.js';
+import { World, Pool, toM } from './world.js';
 import { Destruction } from './destruct.js';
 import { FX } from './fx.js';
 import { Player } from './player.js';
@@ -76,9 +76,13 @@ function drawFeed() {
 function target() { // 照準の先の建物名
   const h = aim(900).h; let n = h?.train ? h.train.name : h?.beast ? h.beast.s.name : h?.ufo ? h.ufo.name : h?.army ? h.army.name : h?.obj?.s.b ? h.obj.s.id + (h.obj.s.mega ? '（大爆発）' : '') : ''; if (h?.c) { const c = h.c, i = h.i, a = i * 16, x = c.meta[a + 4] + c.ox, z = c.meta[a + 5] + c.oz; n = tower(c.meta[a + 12], x, z) || world.poiIn(world.rings(c, i), c.ox, c.oz, x, z, c.meta[a + 6])?.n || ''; } $('#target').textContent = n;
 }
+function flyMap(lat, lon) { // 読み込み中の世界地図。全体から目的地へ寄る。動きは CSS に任せ、街の組み立ての邪魔をしない
+  const m = $('#loadMap').style, q = $('#loadPin').style, W = innerWidth, H = innerHeight, l = document.body.dataset.mode === 'menu' && W > 760 ? 410 : 0, [x, y] = toM(lat, lon), px = x * 2048, py = y * 2048 - 140, s0 = Math.max((W - l) / 2048, H * .8 / 1640), s1 = Math.max(1, s0 * 2.3), cx = l + (W - l) / 2;
+  const set = (s, a, b) => { m.transform = `translate(${a}px,${b}px) scale(${s})`; q.transform = `translate(${a + px * s}px,${b + py * s}px)`; }; m.transition = q.transition = 'none'; set(s0, cx - 1024 * s0, H * .46 - 760 * s0); $('#loadMap').getBoundingClientRect(); if (matchMedia('(prefers-reduced-motion:reduce)').matches) return; m.transition = q.transition = 'transform 4.2s cubic-bezier(.45,.05,.2,1) .35s'; set(s1, cx - px * s1, H * .42 - py * s1);
+}
 async function go(lat, lon, name = '', yaw = 0) {
   const tok = ++spawnTok; lat = clamp(lat, -84, 84); lon = ((lon + 540) % 360) - 180; loc = { lat, lon, name }; RM.reset(P); hint(''); D.reset(); fx.reset(); for (const s of shots) s.m.removeFromParent(); shots.length = 0; HL.reset(); UFO.reset(); NV.reset(); famOf(lat, lon).then(f => { if (tok !== spawnTok) return; LO.reset(lat, lon, f.f.id, f.cc, f.lang); SO.reset(f.k, lat, f.cc, f.cold); NA.reset(f.cc, lat, lon); TO.reset(f.f.id); }); AN.reset(lat, lon); TN.reset(); world.reset(lat, lon); TR.reset(lat, lon); ST.reset(); CL.reset(lat, lon); SKY.reset(); DOG.reset(); SEA.reset(); ARMY.reset(); ST.m1 = 0; later.length = 0; slowmo = 0; cutP = cutG = null; feed.length = 0; log.d = 1; done.clear(); alarm = 0; setTime(tod);
-  U.uSnow.value = Math.max(-300, 5300 - Math.pow(Math.abs(lat) / 70, 1.7) * 5300) * (Math.abs(lat) < 25 ? 1 : .88); P.p.set(0, 0, 0); P.v.set(0, 0, 0); P.yaw = -yaw * Math.PI / 180; P.g.rotation.y = P.yaw; P.pitch = -.06; P.fly = false; loading = performance.now(); $('#load').classList.add('on'); $('#loadName').textContent = name || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  U.uSnow.value = Math.max(-300, 5300 - Math.pow(Math.abs(lat) / 70, 1.7) * 5300) * (Math.abs(lat) < 25 ? 1 : .88); P.p.set(0, 0, 0); P.v.set(0, 0, 0); P.yaw = -yaw * Math.PI / 180; P.g.rotation.y = P.yaw; P.pitch = -.06; P.fly = false; loading = performance.now(); flyMap(lat, lon); $('#load').classList.add('on'); $('#loadName').textContent = name || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
   history.replaceState(null, '', `#${lat.toFixed(5)},${lon.toFixed(5)}`); const wait = f => new Promise(r => { const t = setInterval(() => { if (tok !== spawnTok || f() || performance.now() - loading > 25000) { clearInterval(t); r(); } }, 80); });
   const ground = (z = 14) => [...world.tiles.values()].some(t => t.z >= z && t.mesh && t.x0 <= 0 && t.z0 <= 0 && t.x0 + t.size > 0 && t.z0 + t.size > 0); await wait(() => ground()); if (tok !== spawnTok) return; P.p.y = world.heightAt(0, 0) + 30;
   await wait(() => { const s = world.k / 65536; let n = 0; for (const c of world.cells.values()) if (c.meta && c.level && Math.hypot(c.ox + s / 2, c.oz + s / 2) < s * 1.6) n++; return n >= 7 && ground(16) && (world.pending < 40 || performance.now() - loading > 4500); }); /* 足元がそろえば、遠くは歩きながら読み込む */ if (tok !== spawnTok) return;

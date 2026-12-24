@@ -2,7 +2,7 @@
 export class MeshBuf {
   constructor(nv = 4096, ni = 8192) {
     this.nv = 0; this.ni = 0; this._alloc(nv); this.idx = new Uint32Array(ni);
-    this.r = this.g = this.b = 200; this.style = 0; this.seed = 0; this.kind = 0; this.fac = 0;
+    this.r = this.g = this.b = 200; this.style = 0; this.seed = 0; this.kind = 0; this.fac = 0; this.trim = 255; // trim: 差し色（赤3・緑3・青2ビット）
   }
   _alloc(n) {
     const g = (T, k, o) => { const a = new T(n * k); if (o) a.set(o); return a; };
@@ -17,7 +17,7 @@ export class MeshBuf {
     const i = this.nv++, a = i * 3, b = i * 4, c = i * 2;
     this.pos[a] = x; this.pos[a + 1] = y; this.pos[a + 2] = z;
     this.nor[b] = nx * 127; this.nor[b + 1] = ny * 127; this.nor[b + 2] = nz * 127;
-    this.col[b] = this.r; this.col[b + 1] = this.g; this.col[b + 2] = this.b; this.col[b + 3] = 255;
+    this.col[b] = this.r; this.col[b + 1] = this.g; this.col[b + 2] = this.b; this.col[b + 3] = this.trim;
     this.uv[c] = u; this.uv[c + 1] = v;
     this.info[b] = this.style; this.info[b + 1] = this.seed; this.info[b + 2] = this.kind; this.info[b + 3] = this.fac;
     return i;
