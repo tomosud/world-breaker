@@ -48,6 +48,7 @@ export class Audio { // すべて WebAudio で合成（音声ファイルなし�
   bell(d) { if (d > 220 || this.lim('bl', 2)) return; const v = .13 / (1 + d / 50); [784, 988, 1175, 988].forEach((f, i) => this.tone(v, f, f, .22, 'sine', i * .2)); }
   heli(d) { if (this.lim('he', .085) || d > 700) return; this.noise(.3 / (1 + d / 60), 190, 60, .06); }
   gun(d) { if (this.lim('gn', .04)) return; this.noise(.3 / (1 + d / 90), 1500, 300, .06); }
+  nova(d) { if (!this.c) return; const t = Math.min(1.5, d / 900); this.noise(1.7, 7000, 30, 11, t); this.tone(1.6, 46, 13, 9, 'sine', t); this.noise(.9, 260, 28, 13, t + .8); for (let i = 0; i < 9; i++) this.noise(.5 + Math.random() * .4, 1500, 40, 2.6, t + 1 + i * .55); }
   shot() { if (this.lim('s', .04)) return; this.tone(.22, 900, 130, .22, 'triangle'); this.noise(.16, 3400, 500, .16); }
   jet(d) { if (this.lim('j', 6) || !this.c) return; const v = .55 / (1 + d / 900); this.noise(v, 260, 1100, 3.4, 0, 'bandpass'); this.noise(v * 1.2, 900, 90, 6, 2.6); }
   bark(d) { // 巨大な犬のひと吠え：低いのこぎり波を口の開きに合わせてこもらせる

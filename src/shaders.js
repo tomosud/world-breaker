@@ -3,7 +3,7 @@ import * as THREE from '../vendor/three.module.min.js';
 export const U = { // 全マテリアル共有のユニフォーム
   uSun: { value: new THREE.Vector3(0, 1, 0) }, uTime: { value: 0 }, uNight: { value: 0 }, uCloud: { value: .48 },
   uFog: { value: 1 / 15000 }, uSnow: { value: 3000 }, uFlashP: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 1)) }, uFlashC: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
-  uGround: { value: 0 }, uUnder: { value: 0 }, uSurf: { value: 0 }, uIn: { value: new THREE.Vector3() }, uInP: { value: new THREE.Vector4() } // uIn: 室内の明かり、uInP: その中心と半径。 uSurf: いる水面の高さ、 uUnder: 海中にいるときのカメラの深さ
+  uBurn: { value: new THREE.Vector4() }, uGround: { value: 0 }, uUnder: { value: 0 }, uSurf: { value: 0 }, uIn: { value: new THREE.Vector3() }, uInP: { value: new THREE.Vector4() } // uIn: 室内の明かり、uInP: その中心と半径。 uSurf: いる水面の高さ、 uUnder: 海中にいるときのカメラの深さ
 };
 export const COMMON = /* glsl */`
 uniform vec3 uSun; uniform float uTime,uNight,uFog,uSnow,uCloud,uGround,uUnder,uSurf;
@@ -147,7 +147,7 @@ export function groundMat(map, glow, uni) {
   const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, shadowSide: THREE.BackSide }); m.userData.uniforms = { tMap: { value: map }, tGlow: { value: glow } };
   return patch(m, {
     key: 'gnd', vHead: 'attribute vec2 aUv; attribute float aDm; varying vec2 vU; varying float vDm;', vMain: 'vU=aUv; vDm=aDm;',
-    head: `uniform sampler2D tMap,tGlow; varying vec2 vU; varying float vDm;
+    head: `uniform vec4 uBurn; uniform sampler2D tMap,tGlow; varying vec2 vU; varying float vDm;
     float wv(vec2 p,float t){ return vn(p*.12+t*.35)*1.6+vn(p*.33-t*.5)*.7+vn(p.yx*.9+t*.9)*.28; }
     float fs1(vec2 p,vec2 o,float a,float s,float ph){ p=(p-o)/s; float c=cos(a),n=sin(a); vec2 q=vec2(c*p.x+n*p.y,-n*p.x+c*p.y); q.y+=sin(q.x*2.2+ph)*.12*(.8-q.x); float b=smoothstep(1.,.55,length(q/vec2(1.,.27))); float tl=smoothstep(.1,.0,abs(q.y)-(-q.x-.8)*.75)*step(q.x,-.8)*step(-1.4,q.x); return max(b,tl); }
     float fishS(vec2 p){ float r=0.; vec2 c=floor(p/24.); float h=h12(c+3.7); if(h<.62){ float sg=h<.31?1.:-1., an=uTime*(.16+h*.2)*sg+h*40.; vec2 o=(c+.5)*24.; for(int i=0;i<6;i++){ float k=float(i), b=an-sg*k*.21, R=4.2+mod(k*1.7,3.)*1.25; r=max(r,fs1(p,o+vec2(cos(b),sin(b))*R,b+sg*1.5708,.85+.35*fract(h*17.+k*.37),uTime*7.+k*2.)); } }
@@ -168,6 +168,7 @@ export function groundMat(map, glow, uni) {
     vec3 emi0=vec3(0.); if(vDm>.01){ float k=smoothstep(.12,.55,vDm+(n1-.5)*.3+(n4-.5)*.18), st=vn(vec2(vWP.y*2.2+n1,n2*5.)); vec3 soil=mix(vec3(.055,.043,.034),vec3(.21,.155,.105),n1*.55+st*.35)*(.75+.5*n4); float dp=max(vDm-1.,0.)*1000.; if(dp>0.){ float w=vWP.y*.16+n2*2.5+n1*.7, id=floor(w), f=fract(w); vec3 ly=mix(vec3(.13,.095,.07),vec3(.36,.30,.24),h12(vec2(id,7.)))*mix(vec3(1.1,.92,.8),vec3(.85,.95,1.08),h12(vec2(id,3.))); ly*=(.65+.5*n4)*(1.-.45*smoothstep(.12,.0,f)); soil=mix(soil,ly,smoothstep(0.,14.,dp)); soil*=mix(1.,.42,smoothstep(20.,260.,dp)); // 地層
         float mg=smoothstep(520.,1100.,dp), cr=pow(1.-abs(vn(vec2(vWP.x+vWP.z,vWP.y)*.16+n1)-.5)*2.,7.); emi0+=vec3(2.6,.52,.07)*cr*mg+vec3(.32,.04,.008)*mg; } // 深部は溶岩の割れ目
       c=mix(c,soil*mix(1.,mix(.42,.8,smoothstep(0.,20.,dp)),smoothstep(.75,1.,vDm)*(1.-n1*.5)),k); gl*=1.-k; }
+    if(uBurn.z>1.){ float bd=distance(vWP.xz,uBurn.xy)/uBurn.z, bk=smoothstep(1.03,.82,bd+(n3-.5)*.22+(n2-.5)*.08)*(1.-water); c=mix(c,mix(vec3(.045,.04,.037),vec3(.17,.145,.12),n1*.45+n2*.4)*(.8+.4*n4),bk*.93); gl*=1.-bk; emi0+=vec3(1.5,.3,.03)*pow(vn(vWP.xz*.16+uTime*.05),11.)*bk*1.5; } // 超大爆発の焼け跡
     vec3 emi=emi0;
     if(water>.01&&vDm<1.){
       float e=.6, fdw=exp(-dist/900.), a=wv(vWP.xz,uTime); vec3 wn=normalize(vec3(a-wv(vWP.xz+vec2(e,0.),uTime),e*7./(.12+fdw),a-wv(vWP.xz+vec2(0.,e),uTime)));
