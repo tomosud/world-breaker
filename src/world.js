@@ -79,6 +79,7 @@ export class World {
   }
   freeTile(t) { if (t.bm) { t.bm.geometry.dispose(); t.bm = null; } if (t.pm) { t.pm.geometry.dispose(); t.pm = null; } if (t.mesh) { this.group.remove(t.mesh); t.mesh.geometry.dispose(); t.map.dispose(); t.glow.dispose(); t.map.image?.close?.(); t.glow.image?.close?.(); t.mesh.material.dispose(); t.mesh = null; } }
   freeCell(c) { if (c.mesh) { this.group.remove(c.mesh); c.mesh.geometry.dispose(); } for (const t of c.trees || []) { this.group.remove(t); t.dispose(); } c.mesh = null; c.trees = null; c.dead = true; }
+  xz(lat, lon) { const [a, b] = toM(lat, lon); let d = a - this.ox; d -= Math.round(d); return [d * this.k, (b - this.oy) * this.k]; }
   ll(x, z) { return toLL(this.ox + x / this.k, this.oy + z / this.k); }
 
   /* 地形 LOD（四分木） */
