@@ -89,13 +89,13 @@ export class World {
       if (split) {
         const c = []; for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) c.push([z + 1, x * 2 + i, y * 2 + j]);
         const res = c.map(a => rec(...a)), L = res.flatMap(r => r[1]); if (res.every(r => r[0])) return [true, L];
-        if (t && t.mesh) return [true, [t]]; if (!t && z < 12) want.push({ z, x, y, key, d: d + s * .35 }); return [false, L];
+        if (t && t.mesh) { if (z < 13 && L.some(q => q.z > z && cam.x >= q.x0 && cam.z >= q.z0 && cam.x < q.x0 + q.size && cam.z < q.z0 + q.size)) { t.low = now; return [true, [...L, t]]; } /* 足元がもう細かいなら戻さず、粗い地面は下に沈めて隙間だけ埋める */ return [true, [t]]; } if (!t && z < 12) want.push({ z, x, y, key, d: d + s * .35 }); return [false, L];
       }
       if (t && t.mesh) return [true, [t]]; if (!t) want.push({ z, x, y, key, d: d * .8 }); return [false, []];
     };
     const z = 9, n = 2 ** z, cx = Math.floor(mx * n), cy = Math.floor(my * n);
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (cy + j >= 0 && cy + j < n) { for (const t of rec(z, cx + i, cy + j)[1]) show.add(t); }
-    for (const [key, t] of this.tiles) { if (t.mesh) t.mesh.visible = show.has(t); if (now - t.used > (t.z > 13 ? 240 : 900) && !show.has(t) && !t.busy) { this.freeTile(t); this.tiles.delete(key); } }
+    for (const [key, t] of this.tiles) { if (t.mesh) { t.mesh.visible = show.has(t); const y = t.low === now ? -30 : 0; if (t.mesh.position.y !== y) { t.mesh.position.y = y; t.mesh.updateMatrix(); t.mesh.updateMatrixWorld(true); } } if (now - t.used > (t.z > 13 ? 240 : 900) && !show.has(t) && !t.busy) { this.freeTile(t); this.tiles.delete(key); } }
     // 建物セル
     const R0 = 1150 * this.quality, R1 = (3000 + Math.min(1500, alt * 2)) * this.quality, s = k / 65536, gx = Math.floor(mx * 65536), gy = Math.floor(my * 65536), r = Math.ceil(R1 / s), eye = this.eye || cam, ex = cam.x - eye.x, ez = cam.z - eye.z, go = this.go, gl = go ? Math.hypot(go.x, go.z) : 0, fast = Math.min(1, gl / 600), fx = gl > 60 ? go.x / gl : dirX, fz = gl > 60 ? go.z / gl : dirZ; let front = R1 + Math.hypot(ex, ez); // front: 進む先で、まだ街ができていない一番近い所までの距離
     for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {

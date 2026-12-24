@@ -39,6 +39,10 @@ export class Audio { // すべて WebAudio で合成（音声ファイルなし�
   groan(d) { if (this.lim('g', .8)) return; const v = .22 / (1 + d / 200); this.tone(v, 74, 38, 1.7, 'sawtooth'); this.noise(v * 2, 300, 60, 2.4); }
   shot() { if (this.lim('s', .04)) return; this.tone(.22, 900, 130, .22, 'triangle'); this.noise(.16, 3400, 500, .16); }
   jet(d) { if (this.lim('j', 6) || !this.c) return; const v = .55 / (1 + d / 900); this.noise(v, 260, 1100, 3.4, 0, 'bandpass'); this.noise(v * 1.2, 900, 90, 6, 2.6); }
+  bark(d) { // 巨大な犬のひと吠え：低いのこぎり波を口の開きに合わせてこもらせる
+    if (!this.c || this.lim('dg', .3)) return; const c = this.c, v = 1.1 / (1 + d / 500), dl = Math.min(1.5, d / 700); for (const [w, k] of [[0, 1], [.34, .85]]) { const t = c.currentTime + dl + w, o = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain(); o.type = 'sawtooth'; o.frequency.setValueAtTime(95, t); o.frequency.exponentialRampToValueAtTime(175, t + .05); o.frequency.exponentialRampToValueAtTime(72, t + .26); f.type = 'bandpass'; f.Q.value = 1.6; f.frequency.setValueAtTime(320, t); f.frequency.exponentialRampToValueAtTime(980, t + .07); f.frequency.exponentialRampToValueAtTime(300, t + .27); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v * k, t + .02); g.gain.exponentialRampToValueAtTime(.0006, t + .3); o.connect(f).connect(g).connect(this.m); o.start(t); o.stop(t + .33); this.voice(o, f, g); this.noise(v * k * .45, 1500, 300, .24, dl + w, 'bandpass'); }
+  }
+  twinkle() { if (!this.c) return; for (const [f, t] of [[1760, 0], [2637, .07], [3520, .14]]) this.tone(.07, f, f * 1.01, .9, 'sine', t); }
   drop() { if (this.lim('o', .12)) return; this.tone(.07, 1500, 420, 1.1, 'sine'); }
   whoosh() { if (this.lim('w', .2)) return; this.noise(.6, 240, 1500, .7, 0, 'bandpass'); }
   ui() { if (this.c) this.tone(.06, 720, 960, .08, 'sine'); }
