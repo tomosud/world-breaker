@@ -54,6 +54,8 @@ export const FADE = 'vec3 ic=(modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.)).xyz;
 const m = new THREE.MeshLambertMaterial(); m.userData.uniforms = { uSg: { value: tex }, uClR: uR };
 export const signMat = patch(m, { key: 'sign', vHead: 'attribute vec4 iR; varying vec2 vS; uniform float uClR;', vMain: 'vS=iR.xy+uv*iR.zw;', vPos: FADE, head: 'varying vec2 vS; uniform sampler2D uSg;', body: 'vec3 sg=texture2D(uSg,vS).rgb; diffuseColor.rgb=sg*.86; totalEmissiveRadiance+=sg*sg*uNight*1.15+sg*.03;' });
 
+// 店の看板に、画像検索の写真を 1 枚はめ込む
+export function photoSign(i, m) { const [x, y, W, H] = A[i], g = cv.getContext('2d'), v = i > 31, w = v ? W : 84, h = v ? 78 : H, k = Math.max(w / m.width, h / m.height); g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.drawImage(m, x + (w - m.width * k) / 2, y + (h - m.height * k) / 2, m.width * k, m.height * k); g.restore(); tex.needsUpdate = true; }
 export function paint(lang, pal, names) {
   const g = cv.getContext('2d'), w = (W[lang] || W.en).split('|'), P = PAL[pal] || PAL.us, cjk = /ja|ko|zh/.test(lang), serif = pal === 'eu', F = serif ? 'Georgia, "Times New Roman", serif' : '"Hiragino Sans", "PingFang SC", "Noto Sans", "Arial", sans-serif', real = names.filter(n => n.length < 19), R = Math.random;
   const pick = (i, v) => { const L = v && cjk ? real.filter(n => n.length < 8 && /[\u3040-\u9fff\uac00-\ud7af]/.test(n)) : real; return i % 5 < 2 && L.length ? L[(i * 7) % L.length] : w[i % w.length]; };

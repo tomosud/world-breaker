@@ -78,3 +78,7 @@ footer{position:fixed;right:12px;bottom:6px;font-size:11px;color:#dfe5ea;text-sh
 @media (prefers-reduced-motion:reduce){#shot{transition:opacity .2s;transform:none}}
 #lastShot:not([hidden])::before{content:" ・ "}
 [data-mode=play] #lastShot{display:none}
+#nation{font-size:14px;font-weight:600}#cpop{font-size:12px}#local{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;min-height:0}
+#card{position:absolute;left:26px;bottom:108px;width:290px;padding:12px 16px;background:rgba(12,18,28,.62);opacity:0;transition:opacity .5s}#card.on{opacity:1}#card>b{font-size:18px}#card>span{margin-left:8px;font-size:13px;opacity:.9}
+#card dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:8px 0 0;font-size:13px}#card dt{opacity:.75}#card dd{margin:0}
+[data-mode=play] .mo{display:none}
