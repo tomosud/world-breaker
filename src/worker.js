@@ -410,7 +410,7 @@ function pois(V, k) { // 名前のある施設（壊した建物の名前に使�
   if (V._p) return V._p; const m = k / 16384 / EXT, o = [];
   for (const f of V.poi || []) {
     const n = f.p['name:ja'] || f.p.name; if (!n || !f.g[0] || NOPOI.test(f.p.class) || NOPOI.test(f.p.subclass)) continue; const [x, y] = f.g[0]; if (x < 0 || y < 0 || x >= EXT || y >= EXT) continue;
-    o.push({ n, c: f.p.class, s: f.p.subclass, r: f.p.rank || 999, x: (x & 1023) * m, z: (y & 1023) * m, cell: (x >> 10) + 4 * (y >> 10) });
+    o.push({ n, l: f.p.name, c: f.p.class, s: f.p.subclass, r: f.p.rank || 999, x: (x & 1023) * m, z: (y & 1023) * m, cell: (x >> 10) + 4 * (y >> 10) });
   }
   return V._p = o;
 }

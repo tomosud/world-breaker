@@ -205,8 +205,9 @@ export class World {
   }
   under(x, y, z, m = .3) { return y < this.base(x, z) - m && this.bed(x, z) !== null; } // 水の中か
   floor(x, y, z) { if (y < this.base(x, z) - .3) { const b = this.bed(x, z); if (b !== null) return b; } return this.heightAt(x, z); } // その高さから見た足元
-  wet(x, z) { // 地面の絵の色から水面かどうかを調べる
-    const mx = this.ox + x / this.k, my = this.oy + z / this.k; for (let q = 16; q >= 12; q--) { const n = 2 ** q, a = mx * n, b = my * n, t = this.tiles.get(tkey(q, Math.floor(a), Math.floor(b))); if (!t?.mesh) continue; if (!t.wet) { const c = this.wc ||= new OffscreenCanvas(128, 128).getContext('2d', { willReadFrequently: true }); c.drawImage(t.map.image, 0, 0, 128, 128); const d = c.getImageData(0, 0, 128, 128).data, o = t.wet = new Uint8Array(16384), l = v => (v / 255) ** 2.2; for (let i = 0; i < 16384; i++) o[i] = +(l(d[i * 4 + 2]) - Math.max(l(d[i * 4]), l(d[i * 4 + 1])) * 1.25 > .25); } return !!t.wet[(((b - Math.floor(b)) * 128) | 0) * 128 + (((a - Math.floor(a)) * 128) | 0)]; } return false;
+  wet(x, z) { return this.kind(x, z) === 1; }
+  kind(x, z) { // 0 舗装など 1 水 2 緑 3 砂や土。 地面の絵の色から水面かどうかを調べる
+    const mx = this.ox + x / this.k, my = this.oy + z / this.k; for (let q = 16; q >= 12; q--) { const n = 2 ** q, a = mx * n, b = my * n, t = this.tiles.get(tkey(q, Math.floor(a), Math.floor(b))); if (!t?.mesh) continue; if (!t.wet) { const c = this.wc ||= new OffscreenCanvas(128, 128).getContext('2d', { willReadFrequently: true }); c.drawImage(t.map.image, 0, 0, 128, 128); const d = c.getImageData(0, 0, 128, 128).data, o = t.wet = new Uint8Array(16384), l = v => (v / 255) ** 2.2; for (let i = 0; i < 16384; i++) { const r = l(d[i * 4]), G = l(d[i * 4 + 1]), b = l(d[i * 4 + 2]); o[i] = b - Math.max(r, G) * 1.25 > .25 ? 1 : G > r * 1.12 && G > b * 1.25 ? 2 : r > b * 1.45 && r > .1 ? 3 : 0; } } return t.wet[(((b - Math.floor(b)) * 128) | 0) * 128 + (((a - Math.floor(a)) * 128) | 0)]; } return 0;
   }
   groundRay(o, d, T) {
     if (this.under(o.x, o.y, o.z)) { const sy = this.base(o.x, o.z); // 海中から：海底か、海面か、岸に当たるまで

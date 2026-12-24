@@ -68,3 +68,5 @@ footer{position:fixed;right:12px;bottom:6px;font-size:11px;color:#dfe5ea;text-sh
 #gain{font-size:17px;font-weight:700;color:#ffc9a6;opacity:0;transition:opacity .3s;font-variant-numeric:tabular-nums}#gain.on{opacity:1}
 #log li span{white-space:nowrap}
 #clock{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+#fade{position:fixed;inset:0;background:#0b0d12;opacity:0;pointer-events:none;transition:opacity .55s}
+#hint{position:absolute;left:50%;top:17%;transform:translateX(-50%);font-size:17px;font-weight:700;padding:8px 18px;background:rgba(12,18,28,.62);opacity:0;transition:opacity .4s;white-space:nowrap}#hint.on{opacity:1}

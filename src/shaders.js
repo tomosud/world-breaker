@@ -3,7 +3,7 @@ import * as THREE from '../vendor/three.module.min.js';
 export const U = { // 全マテリアル共有のユニフォーム
   uSun: { value: new THREE.Vector3(0, 1, 0) }, uTime: { value: 0 }, uNight: { value: 0 }, uCloud: { value: .48 },
   uFog: { value: 1 / 15000 }, uSnow: { value: 3000 }, uFlashP: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 1)) }, uFlashC: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
-  uGround: { value: 0 }, uUnder: { value: 0 }, uSurf: { value: 0 } // uSurf: いる水面の高さ、 uUnder: 海中にいるときのカメラの深さ
+  uGround: { value: 0 }, uUnder: { value: 0 }, uSurf: { value: 0 }, uIn: { value: new THREE.Vector3() }, uInP: { value: new THREE.Vector4() } // uIn: 室内の明かり、uInP: その中心と半径。 uSurf: いる水面の高さ、 uUnder: 海中にいるときのカメラの深さ
 };
 export const COMMON = /* glsl */`
 uniform vec3 uSun; uniform float uTime,uNight,uFog,uSnow,uCloud,uGround,uUnder,uSurf;
@@ -29,6 +29,8 @@ vec3 atmos(vec3 c,vec3 w){
 }
 `;
 const FLASH = `uniform vec4 uFlashP[4]; uniform vec3 uFlashC[4];
+uniform vec3 uIn; uniform vec4 uInP;
+vec3 inLit(vec3 w,vec3 n){ return uInP.w>0.?uIn*(.62+.38*n.y+.12*n.x)*(1.-smoothstep(uInP.w*.96,uInP.w,distance(w,uInP.xyz))):vec3(0.); }
 vec3 flash(vec3 w,vec3 n){ vec3 s=vec3(0.); for(int i=0;i<4;i++){ vec3 l=uFlashP[i].xyz-w; float d=length(l),r=uFlashP[i].w; s+=uFlashC[i]*(max(dot(n,l/max(d,.01)),0.)*.8+.2)/(1.+d*d/(r*r)); } return s; }`;
 
 export function patch(mat, { vHead = '', vMain = '', vPos = '', head = '', body = '', key = '' }) {
@@ -43,7 +45,7 @@ export function patch(mat, { vHead = '', vMain = '', vPos = '', head = '', body 
     if (vPos) s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n${vPos}`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${COMMON}\n${FLASH}\nvarying vec3 vWP; varying vec3 vWN;\n${head}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\nvec3 N=normalize(vWN), V=normalize(cameraPosition-vWP);\n${body}`)
-      .replace('vec3 outgoingLight =', `totalEmissiveRadiance+=diffuseColor.rgb*flash(vWP,N);\nvec3 outgoingLight =`)
+      .replace('vec3 outgoingLight =', `totalEmissiveRadiance+=diffuseColor.rgb*(flash(vWP,N)+inLit(vWP,N));\nvec3 outgoingLight =`)
       .replace('#include <fog_fragment>', 'gl_FragColor.rgb=atmos(gl_FragColor.rgb,vWP);');
   };
   mat.customProgramCacheKey = () => key; return mat;
@@ -91,7 +93,7 @@ export const buildingMat = patch(new THREE.MeshLambertMaterial(), {
         else if(fc<11.5){ base*=.82+.36*vn(vU*vec2(.7,1.9)+seed*30.); float bm=step(length(vec2((fract(vU.x/1.1)-.5)*1.1,(f.y-.93)*fh)),.11)*up*nr; base=mix(base,vec3(.09,.05,.03),bm); base*=1.+.14*nr*bx(f.y,.0,.03,fw.y); } // 土壁と突き出た梁
         else { vec2 b=vec2(vU.x/.95,vU.y/.42); b.x+=.5*mod(floor(b.y),2.)+.2*h12(vec2(floor(b.y),seed)); float bf=1.-smoothstep(.25,.8,max(fwidth(b.x),fwidth(b.y))); vec2 g=fract(b); base*=mix(1.,(.72+.5*h12(floor(b)+seed*9.))*(.62+.38*step(.05,g.x)*step(.09,g.y)),bf); float li=bx(f.x,.27,.73,fw.x)*bx(f.y,.18,.84,fw.y); base=mix(base,base*1.35+.05,li*nr*.7); } // 石積みと窓枠
         if(fc>7.5&&fc<8.5&&id.y<4.5){ // 看板
-          float cs=h12(vec2(id.x+3.,seed*53.)), vt=step(.62,cs)*bx(f.x,.03,.2,fw.x)*step(1.,id.y)*step(id.y,2.+floor(cs*3.)), hz=step(id.y,.5)*bx(f.y,.8,.99,fw.y)*step(.25,cs), sg=max(vt,hz), hu=h12(vec2(id.x,seed*29.)); vec3 sc=.5+.5*cos(6.283*(hu+vec3(0.,.33,.67))); sc=mix(sc*sc,vec3(.85),step(.72,hu)*.8); float gl=step(.35,vn(vec2(vU.x*4.,vU.y*3.2)+cs*30.)); sc*=mix(.35,1.,gl); base=mix(base,sc*.75,sg*.95); w*=1.-sg; sgE=sg*sc*uNight*.55; }
+          float cs=h12(vec2(id.x+3.,seed*53.)), vt=step(.62,cs)*bx(f.x,.03,.2,fw.x)*step(1.,id.y)*step(id.y,2.+floor(cs*3.)), hz=step(id.y,.5)*bx(f.y,.8,.99,fw.y)*step(.25,cs), sg=max(vt,hz)*smoothstep(70.,130.,distance(vWP,cameraPosition)), hu=h12(vec2(id.x,seed*29.)); vec3 sc=.5+.5*cos(6.283*(hu+vec3(0.,.33,.67))); sc=mix(sc*sc,vec3(.85),step(.72,hu)*.8); float gl=step(.35,vn(vec2(vU.x*4.,vU.y*3.2)+cs*30.)); sc*=mix(.35,1.,gl); base=mix(base,sc*.75,sg*.95); w*=1.-sg; sgE=sg*sc*uNight*.55; }
       }
       emi+=sgE;
       vec3 gn=normalize(N+(vec3(r1,r2,h12(id+3.))-.5)*.035*(1.-fade)); vec3 R=reflect(-V,gn); R.y=abs(R.y);
