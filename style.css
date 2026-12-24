@@ -72,3 +72,4 @@ footer{position:fixed;right:12px;bottom:6px;font-size:11px;color:#dfe5ea;text-sh
 #hint{position:absolute;left:50%;top:17%;transform:translateX(-50%);font-size:17px;font-weight:700;padding:8px 18px;background:rgba(12,18,28,.62);opacity:0;transition:opacity .4s;white-space:nowrap}#hint.on{opacity:1}
 #dirs{left:50%;top:20px;transform:translateX(-50%);display:flex;align-items:center;gap:6px;font-size:14px;font-weight:700}#dirs svg{width:24px;height:24px}#dirs circle{fill:rgba(12,18,28,.5);stroke:rgba(255,255,255,.55)}#dirs .n{fill:#ff5a4a}#dirs .s{fill:#e8edf2}#dir{min-width:2em}
 #white{position:fixed;inset:0;background:#fff6e6;opacity:0;pointer-events:none;transition:opacity 1.6s ease-out}
+#lamp[aria-pressed=true]{background:#ffb545;color:#1a1408}
