@@ -46,6 +46,12 @@ export class Skin {
 }
 
 /* ---------- 木 ---------- */
+function palmGeo() { // ヤシ：曲がった幹と垂れる葉
+  const P = [], K = [], Q = [], t = (a, b, c, k) => { P.push(...a, ...b, ...c); for (let i = 0; i < 3; i++) { K.push(...k); Q.push(0, 1, 0); } }, H = 7.2, bend = y => .9 * (y / H) ** 2, T = [.19, .15, .10], tr = (y, r, i) => [bend(y) + Math.cos(i * 1.2566) * r, y, Math.sin(i * 1.2566) * r];
+  for (let s = 0; s < 3; s++) for (let i = 0; i < 5; i++) { const y0 = H * s / 3, y1 = H * (s + 1) / 3, r0 = .24 - s * .04, r1 = .2 - s * .04; t(tr(y0, r0, i), tr(y1, r1, i), tr(y1, r1, i + 1), T); t(tr(y0, r0, i), tr(y1, r1, i + 1), tr(y0, r0, i + 1), T); }
+  for (let i = 0; i < 9; i++) { const a = i * .698 + (i % 2) * .2, c = Math.cos(a), s = Math.sin(a), L = 2.9 + (i % 3) * .3, up = i % 2 ? .9 : .35, at = (u, w, d) => [bend(H) + c * L * u - s * w, H + up * Math.sin(u * 2.4) * 1.1 - 1.9 * u * u + d, s * L * u + c * w], k = [.06, .12 + (i % 3) * .015, .035]; for (const e of [-1, 1]) { const f = [at(0, 0, .05), at(.45, 0, .05), at(1, 0, 0)], g = [at(.12, e * .28, -.12), at(.55, e * .5, -.28)]; const o = e > 0 ? (a, b, c) => { t(a, c, b, k); t(a, b, c, k); } : (a, b, c) => { t(a, b, c, k); t(a, c, b, k); }; o(f[0], f[1], g[0]); o(f[1], g[1], g[0]); o(f[1], f[2], g[1]); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(K, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(Q, 3)); return g;
+}
 function treeGeo(con) {
   const P = [], K = [], Q = []; const add = (g, r, gg, b, y, jit) => { if (g.index) g = g.toNonIndexed(); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), yy = p.getY(i), z = p.getZ(i), j = 1 + (hash(x * 97, yy * 97, z * 97) - .5) * jit; P.push(x * j, yy * j + y, z * j); if (con < 0) Q.push(0, 0, 0); else { const l = Math.hypot(x, yy * (con ? .5 : 1) + .4, z) || 1; Q.push(x / l, (yy * (con ? .5 : 1) + .4) / l, z / l); } const s = .68 + .4 * Math.min(1, Math.max(0, (yy + y) / 8)); K.push(r * s, gg * s, b * s); } };
   add(new THREE.CylinderGeometry(.14, .24, 2.6, 5, 1, true), .13, .085, .05, 1.3, 0);
@@ -55,7 +61,7 @@ function treeGeo(con) {
 }
 const CG = 64, ckey = (x, z) => (Math.floor(x / CG) + 4e4) * 1e5 + Math.floor(z / CG) + 4e4;
 const segD = (c, x, z) => { if (!c.s) return Math.hypot(x - c.x, z - c.z); const ex = c.x2 - c.x, ez = c.z2 - c.z, t = Math.max(0, Math.min(1, ((x - c.x) * ex + (z - c.z) * ez) / (ex * ex + ez * ez || 1))); return Math.hypot(x - c.x - ex * t, z - c.z - ez * t); };
-const treeG = [treeGeo(0), treeGeo(1)], treeMat = simple({ vertexColors: true }, `float leaf=step(.09,max(vColor.g-vColor.r,0.)*3.+step(vColor.r,vColor.g)*.1), dd=length(cameraPosition-vWP), nr=1.-smoothstep(30.,140.,dd);
+const treeG = [treeGeo(0), treeGeo(1), palmGeo()], treeT = v => v < 0 ? 1 : v > 5 ? 2 : 0, treeS = v => Math.abs(v > 5 ? v - 10 : v), treeMat = simple({ vertexColors: true }, `float leaf=step(.09,max(vColor.g-vColor.r,0.)*3.+step(vColor.r,vColor.g)*.1), dd=length(cameraPosition-vWP), nr=1.-smoothstep(30.,140.,dd);
   float q=vn(vWP.xy*4.3+vWP.z*3.1)*.6+vn(vWP.zy*8.7+vWP.x*5.)*.4; if(leaf>.5&&nr>0.&&q<(1.-smoothstep(.0,.75,abs(dot(N,V))))*.72*nr) discard;
   diffuseColor.rgb*=(.7+.6*vn(vWP.xz*.21))*mix(1.,.45+1.05*q,leaf*(.35+.65*nr));  totalEmissiveRadiance+=diffuseColor.rgb*pow(max(dot(-V,uSun),0.),4.)*1.2*smoothstep(0.,.1,uSun.y);`, 'tree');
 
@@ -91,14 +97,14 @@ export class World {
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (cy + j >= 0 && cy + j < n) { for (const t of rec(z, cx + i, cy + j)[1]) show.add(t); }
     for (const [key, t] of this.tiles) { if (t.mesh) t.mesh.visible = show.has(t); if (now - t.used > (t.z > 13 ? 240 : 900) && !show.has(t) && !t.busy) { this.freeTile(t); this.tiles.delete(key); } }
     // 建物セル
-    const R0 = 1150 * this.quality, R1 = (3000 + Math.min(1500, alt * 2)) * this.quality, s = k / 65536, gx = Math.floor(mx * 65536), gy = Math.floor(my * 65536), r = Math.ceil(R1 / s);
+    const R0 = 1150 * this.quality, R1 = (3000 + Math.min(1500, alt * 2)) * this.quality, s = k / 65536, gx = Math.floor(mx * 65536), gy = Math.floor(my * 65536), r = Math.ceil(R1 / s), eye = this.eye || cam, ex = cam.x - eye.x, ez = cam.z - eye.z, go = this.go, gl = go ? Math.hypot(go.x, go.z) : 0, fast = Math.min(1, gl / 600), fx = gl > 60 ? go.x / gl : dirX, fz = gl > 60 ? go.z / gl : dirZ; let front = R1 + Math.hypot(ex, ez); // front: 進む先で、まだ街ができていない一番近い所までの距離
     for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
       const x = gx + i, y = gy + j, wx = (x + .5) / 65536, wz = (y + .5) / 65536, X = (wx - this.ox) * k - cam.x, Z = (wz - this.oy) * k - cam.z, d = Math.hypot(X, Z) - s * .5; if (d > R1 || y < 0 || y > 65535) continue;
-      const lv = d < R0 && alt < 1800 ? 1 : 0, key = y * 65536 + x, c = this.cells.get(key); if (c) { c.used = now; c.d = d; }
-      if (!c || ((c.level < lv || (c.stale && !c.busy)) && !c.up)) { const f = (X * dirX + Z * dirZ) / (Math.hypot(X, Z) + 1); want.push({ cell: 1, x, y, key, level: c ? Math.max(lv, c.level) : lv, old: c, d: Math.max(0, d) * (1.25 - f * .35) + (c ? c.stale ? 40 : 250 : 60) }); }
+      const lv = d < R0 && alt < 1800 ? 1 : 0, key = y * 65536 + x, c = this.cells.get(key); if (c) { c.used = now; c.d = d; } if ((!c || c.busy) && gl > 20) { const a = X + ex, b = Z + ez, l = Math.hypot(a, b); if (l < front && (a * go.x + b * go.z) > l * gl * .8) front = l; }
+      if (!c || ((c.level < lv || (c.stale && !c.busy)) && !c.up)) { const f = fast > .3 ? ((X + ex) * fx + (Z + ez) * fz) / (Math.hypot(X + ex, Z + ez) + 1) : (X * dirX + Z * dirZ) / (Math.hypot(X, Z) + 1); if (fast > .5 && f < -.2 && d > 500) continue; /* 速いときは進む先を優先し、後ろは読まない */ want.push({ cell: 1, x, y, key, level: c ? Math.max(lv, c.level) : lv, old: c, d: Math.max(0, d) * (1.25 + fast * .6 - f * (.35 + fast * .6)) + (c ? c.stale ? 40 : 250 : 60) }); }
     }
     for (const [key, c] of this.cells) { if (now - c.used > 200 && !c.up) { if (c.busy) continue; this.freeCell(c); this.cells.delete(key); } else if (c.trees) for (const t of c.trees) t.visible = c.d < 900 * this.quality && alt < 900; if (c.mesh) c.mesh.visible = c.d < R1 + 400; }
-    want.sort((a, b) => a.d - b.d); this.pending = want.length;
+    this.front = Math.hypot(Math.max(0, front - s * .7), alt * .9); want.sort((a, b) => a.d - b.d); this.pending = want.length;
     for (const q of want) { const w = this.pool.pick(q.cell ? 16 : q.z, q.x, q.y); if (w.busy >= 5) continue; q.cell ? this.reqCell(w, q) : this.reqTile(w, q); }
   }
   flush() {
@@ -118,7 +124,7 @@ export class World {
   }
   async reqCell(w, { x, y, key, level, old, d }) {
     const c = { x, y, level, busy: true, used: this.frame, d: 0, n: 0 }, ep = this.epoch; if (old) old.up = true; else this.cells.set(key, c); let r;
-    try { r = await this.pool.call(w, { op: 'cell', x: ((x % 65536) + 65536) % 65536, y, k: this.k, level, d }); } catch (e) { console.warn('cell', x, y, e.message); setTimeout(() => { if (old) old.up = false; else if (this.cells.get(key) === c) this.cells.delete(key); }, 4000); return; }
+    try { r = await this.pool.call(w, { op: 'cell', x: ((x % 65536) + 65536) % 65536, y, k: this.k, level, d, fast: this.go && Math.hypot(this.go.x, this.go.z) > 120 }); } catch (e) { console.warn('cell', x, y, e.message); setTimeout(() => { if (old) old.up = false; else if (this.cells.get(key) === c) this.cells.delete(key); }, 4000); return; }
     if (ep !== this.epoch) return;
     this.install.push(() => {
       if (ep !== this.epoch) return; c.busy = false; c.meta = r.meta; c.n = r.meta.length / 16; c.ri = r.ri; c.pts = r.pts; c.pois = r.pois; c.tg = r.tg; c.skins = []; c.ox = (x / 65536 - this.ox) * this.k; c.oz = (y / 65536 - this.oy) * this.k; c.broken = new Array(c.n); c.used = this.frame; c.maxR = 0; c.top = -1e9; c.tk = (y >> 2) * 16384 + (x >> 2); c.stale = !r.tg && this.formed.has(c.tk);
@@ -129,9 +135,9 @@ export class World {
       }
       if (r.trees.length) {
         c.trees = []; const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
-        for (let type = 0; type < 2; type++) {
-          const L = []; for (let i = 0; i < r.trees.length; i += 4) if ((r.trees[i + 3] < 0) === !!type) L.push(i); if (!L.length) continue;
-          const im = new THREE.InstancedMesh(treeG[type], treeMat, L.length); L.forEach((i, j) => { const a = Math.abs(r.trees[i + 3]); im.setMatrixAt(j, m4.compose(p.set(r.trees[i], r.trees[i + 1] - .2, r.trees[i + 2]), q.setFromAxisAngle(Y, i), s.set(a, a * (.9 + hash(i) * .3), a))); });
+        for (let type = 0; type < 3; type++) {
+          const L = []; for (let i = 0; i < r.trees.length; i += 4) if (treeT(r.trees[i + 3]) === type) L.push(i); if (!L.length) continue;
+          const im = new THREE.InstancedMesh(treeG[type], treeMat, L.length); L.forEach((i, j) => { const a = treeS(r.trees[i + 3]); im.setMatrixAt(j, m4.compose(p.set(r.trees[i], r.trees[i + 1] - .2, r.trees[i + 2]), q.setFromAxisAngle(Y, i), s.set(a, a * (.9 + hash(i) * .3), a))); });
           im.position.set(c.ox, 0, c.oz); im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); this.group.add(im); c.trees.push(im);
         }
       }

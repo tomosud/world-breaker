@@ -1,5 +1,6 @@
 // 地図タイルの取得・解析・地面の描画・建物メッシュ生成をすべてここで行う
 import earcut from '../vendor/earcut.min.js';
+import { culture, look, climate, ready as regions } from './culture.js';
 import { MeshBuf, hash, inPoly } from './meshbuf.js';
 import { pick, shape, frame, tags } from './forms.js';
 
@@ -58,7 +59,7 @@ const demTile = (z, x, y) => dem.get(`${z}/${x}/${y}`, async () => {
 /* ---------- MVT デコーダ ---------- */
 const td = new TextDecoder();
 function decode(b) {
-  const want = { building: 1, building_part: 1, water: 1, waterway: 1, landcover: 1, landuse: 1, transportation: 1, aeroway: 1, place: 1, poi: 1 };
+  const want = { building: 1, building_part: 1, water: 1, waterway: 1, landcover: 1, landuse: 1, transportation: 1, aeroway: 1, place: 1, poi: 1, transportation_name: 1 };
   const out = {}, dv = new DataView(b.buffer, b.byteOffset, b.byteLength); let p = 0;
   const vi = () => { let r = 0, s = 1, x; do { x = b[p++]; r += (x & 127) * s; s *= 128; } while (x & 128); return r; };
   const skip = w => { if (w === 0) vi(); else if (w === 2) { const l = vi(); p += l; } else if (w === 5) p += 4; else p += 8; };
@@ -84,6 +85,7 @@ function decode(b) {
       } else skip(k & 7);
     }
     if (!want[name]) continue;
+    if (name === 'transportation_name') { out._n = vals.filter(v => typeof v === 'string' && v.length > 3); p = end; continue; } // 道の名前だけ使う（形は読まない）
     const L = out[name] = [];
     for (let i = 0; i < fs.length; i += 2) {
       p = fs[i]; const e = fs[i + 1], f = { type: 0, p: {}, g: [] };
@@ -137,12 +139,7 @@ const ready = async (z, x0, y0, x1, y1) => { // ピクセル範囲
 };
 
 /* ---------- 地面の描画 ---------- */
-const boxes = [[14, 32, -17, 36], [12, 33, 34, 60], [25, 44, 50, 74], [36, 46, 75, 108], [-31, -19, 114, 144], [31, 41, -119, -104], [-28, -14, -76, -68], [-29, -17, 12, 24], [23, 30, 68, 76]];
-function arid(lat, lon) {
-  let m = 0;
-  for (const [a, b, c, d] of boxes) { const e = Math.min(lat - a, b - lat, lon - c, d - lon); m = Math.max(m, Math.min(1, Math.max(0, e / 2.5 + 0.3))); }
-  return m;
-}
+const arid = (lat, lon) => climate(lat, lon).dry;
 const mixc = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
 const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
 const WATER = 'rgb(0,0,255)';
@@ -151,19 +148,24 @@ const ORDER = ['pier', 'path', 'track', 'service', 'minor', 'busway', 'tertiary'
 const lonlat = (z, x, y) => { const n = 2 ** z; return [Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI, x / n * 360 - 180]; };
 
 function source(z, x, y) { const d = Math.max(0, z - 14); return [z - d, x >> d, y >> d, d]; }
+let VB = null; // 描く範囲（タイル座標）。外にあるものは描かない
+function seen(f, i, w) { // i 番目の輪郭・線が範囲にかかるか
+  if (!VB) return true; const B = f.bb ||= f.g.map(r => { let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (let i = 0; i < r.length; i += 2) { const x = r[i], y = r[i + 1]; if (x < a) a = x; if (x > c) c = x; if (y < b) b = y; if (y > d) d = y; } return [a, b, c, d]; }), q = B[i]; return q[2] > VB[0] - w && q[0] < VB[2] + w && q[3] > VB[1] - w && q[1] < VB[3] + w;
+}
+const any = f => { if (!VB) return true; for (let i = 0; i < f.g.length; i++) if (seen(f, i, 0)) return true; return false; };
 function pathOf(c, f, close) {
-  c.beginPath();
+  c.beginPath(); if (!any(f)) return;
   for (const r of f.g) { c.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) c.lineTo(r[i], r[i + 1]); if (close) c.closePath(); }
 }
 function view(c, res, z, x, y, zs, xs, ys, d) {
-  const s = res * 2 ** d / EXT; c.setTransform(s, 0, 0, s, -(x - xs * 2 ** d) * res, -(y - ys * 2 ** d) * res);
+  const s = res * 2 ** d / EXT, e = EXT / 2 ** d, vx = (x - xs * 2 ** d) * e, vy = (y - ys * 2 ** d) * e; c.setTransform(s, 0, 0, s, -(x - xs * 2 ** d) * res, -(y - ys * 2 ** d) * res); VB = [vx, vy, vx + e, vy + e];
 }
 function landColors(lat, lon) {
-  const a = arid(lat, lon), t = Math.abs(lat) < 20 ? 1 : 0, cold = Math.max(0, Math.min(1, (Math.abs(lat) - 58) / 10));
-  const m = (g, s) => css(mixc(mixc(g, s, a), [205, 212, 216], cold * 0.55));
+  const q = climate(lat, lon), a = q.dry, w = Math.max(0, Math.min(1, (q.cold - 12) / 8)), cold = Math.max(0, Math.min(1, (-q.cold - 9) / 14)), g2 = (a0, b0) => mixc(a0, b0, w); // 熱帯は濃い緑と赤土、寒冷地は褪せた色へ
+  const m = (g, s) => css(mixc(mixc(g, s, Math.min(1, a * 1.15)), [205, 212, 216], cold * 0.6));
   return {
-    base: m(t ? [122, 136, 84] : [138, 142, 98], [206, 176, 128]), city: m([158, 154, 146], [190, 172, 142]),
-    grass: m([112, 142, 70], [158, 150, 92]), wood: m(t ? [48, 86, 44] : [62, 92, 50], [112, 116, 70]), farm: m([156, 156, 92], [168, 158, 98]),
+    base: m(g2([138, 142, 98], [128, 128, 72]), mixc([206, 184, 140], [204, 160, 112], w)), city: m([158, 154, 146], [190, 172, 142]),
+    grass: m(g2([112, 142, 70], [96, 142, 56]), [164, 152, 94]), wood: m(mixc(g2([62, 92, 50], [40, 84, 38]), [52, 78, 58], cold), [112, 116, 70]), farm: m([156, 156, 92], [168, 158, 98]),
     sand: css([222, 200, 150]), rock: css([142, 132, 120]), ice: css([236, 242, 248]), wet: m([98, 124, 84], [140, 140, 96])
   };
 }
@@ -182,8 +184,8 @@ function paintLand(c, V, C, base) {
 }
 function lines(c, fs, w, col, dash) {
   c.strokeStyle = col; c.lineWidth = w; c.setLineDash(dash || []);
-  c.beginPath(); for (const f of fs) for (const r of f.g) { c.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) c.lineTo(r[i], r[i + 1]); }
-  c.stroke(); c.setLineDash([]);
+  let n = 0; c.beginPath(); for (const f of fs) for (let q = 0; q < f.g.length; q++) { if (!seen(f, q, w)) continue; const r = f.g[q]; n++; c.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) c.lineTo(r[i], r[i + 1]); }
+  if (n) c.stroke(); c.setLineDash([]);
 }
 const roadsBy = V => {
   if (V._r) return V._r; const m = {};
@@ -214,11 +216,11 @@ function paint(c, res, z, x, y, V, k) {
   if (z >= 15) {
     for (const q of ['tertiary', 'secondary', 'primary', 'trunk', 'motorway']) if (R[q]) {
       c.lineCap = 'butt'; lines(c, R[q], .35 * m, '#e9e6da', q === 'tertiary' ? [5 * m, 5 * m] : null);
-      if (ROAD[q] > 11) { lines(c, R[q], ROAD[q] * .5 * m, 'rgba(235,235,230,.0)'); }
     }
     for (const q of ['rail', 'transit']) if (R[q]) { lines(c, R[q], 2.6 * m, '#4a433d', [.5 * m, .7 * m]); lines(c, R[q], .3 * m, '#a9a7a4'); }
     c.strokeStyle = 'rgba(20,20,30,.16)'; c.fillStyle = 'rgba(20,20,30,.25)';
-    for (const w of [7, 3]) { c.lineWidth = w * m; for (const f of V.building || []) if (f.type === 3 && !f.p.render_min_height) { pathOf(c, f, 1); c.stroke(); } }
+    c.beginPath(); for (const f of V.building || []) if (f.type === 3 && !f.p.render_min_height) for (let q = 0; q < f.g.length; q++) if (seen(f, q, 7 * m)) { const r = f.g[q]; c.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) c.lineTo(r[i], r[i + 1]); c.closePath(); }
+    for (const w of [7, 3]) { c.lineWidth = w * m; c.stroke(); }
   }
   c.restore();
 }
@@ -288,18 +290,7 @@ function parseColor(s) {
   const g = (d[0] + d[1] + d[2]) / 3; return colMemo[s] = [0, 1, 2].map(i => Math.min(232, Math.max(46, d[i] * .58 + g * .42)));
 }
 const hex = s => s.split(' ').map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
-const PAL = {
-  jp: { w: hex('#e6e1d6 #d8d2c4 #cbc7be #bfb6a6 #eeeae2 #b9aea0 #a8a39b #d9c9b0 #c4b7a4'), r: hex('#5b6470 #6d5f58 #4d5359 #7a6a60 #8a8378 #5f6b72') },
-  eu: { w: hex('#e8dcc4 #dfcfb2 #efe6d4 #d6c4a4 #e3d2b8 #cfae8c #d9b89a #f0e8da'), r: hex('#a65f45 #b46c4c #96543d #6e7681 #7d8590 #a3664b') },
-  us: { w: hex('#a86f57 #8e5a49 #c0a489 #cfc5b4 #b88d6c #9a8b7c #d7cdbd #7d5a4c #b5aa9b'), r: hex('#5d5a57 #6f6a64 #4e4c4b #7c7670') },
-  de: { w: hex('#e4cfa8 #d8bd92 #cfae83 #ead9ba #c9a67c #dcc8a6'), r: hex('#c9b38d #bda27a #a98d68') },
-  tr: { w: hex('#ece3d2 #dccfc0 #c9d2cf #e8cfae #d6b8a0 #cbbfae #e9e4da'), r: hex('#a35c42 #8e8a84 #b57455 #77787a') }
-};
 const TOWER = hex('#9fb1bf #7f95a8 #b9c4cc #8c9298 #c9ccce #6e8496 #a9a7a2 #5e7182 #cfd6da #94a5a2');
-function region(lat, lon) {
-  if (arid(lat, lon) > .5) return PAL.de; if (Math.abs(lat) < 23) return PAL.tr;
-  if (lon > -30 && lon < 45 && lat > 34) return PAL.eu; if (lon < -50) return PAL.us; return PAL.jp;
-}
 const LANDMARKS = [
   { lat: 35.65858, lon: 139.74543, rot: .1, clear: 60, step: 7, band: 42, col: [[214, 84, 44], [214, 84, 44], [232, 228, 220]], dcol: [226, 224, 218], prof: [[0, 44, 10], [40, 30, 8], [80, 20, 6.5], [110, 14.5, 5.5], [125, 12.5, 0], [180, 7.5, 0], [250, 4, 0], [270, 1.6, 0], [333, .7, 0]], deck: [[143, 154, 14], [247, 254, 7]] },
   { lat: 48.85826, lon: 2.29450, rot: .785, clear: 75, step: 7, band: 1e4, col: [[128, 104, 78]], dcol: [118, 96, 74], prof: [[0, 62, 13], [28, 48, 11.5], [57, 35, 9.5], [90, 23, 7.5], [115, 17.5, 6.5], [130, 14, 0], [180, 8.5, 0], [276, 4.2, 0], [300, 2, 0], [330, .8, 0]], deck: [[57, 62, 36], [115, 120, 19.5], [274, 280, 7.5]] },
@@ -415,15 +406,15 @@ async function roads({ x, y, k }) { // 車と歩行者が通る線（z14 タイ�
   const I = Float32Array.from(info), P = Float32Array.from(pts); return [{ info: I, pts: P }, [I.buffer, P.buffer]];
 }
 const mb = new MeshBuf(60000, 120000), r8 = r => r.length > 8 && r.length <= 28;
-async function cell({ x, y, k, level, d = 0 }) { // z16 セル
+async function cell({ x, y, k, level, d = 0, fast }) { // z16 セル
   const xs = x >> 2, ys = y >> 2, dz = 12, sc = 256 / 16, X0 = x * sc - .5, Y0 = y * sc - .5;
   const V = await vector(14, xs, ys); const hasOcean = (V.water || []).some(f => f.p.class === 'ocean');
   const all = buildings(V, 14, k, xs, ys), id = (x & 3) + 4 * (y & 3), L = all.filter(b => b.cell === id && (level || b.big)); L.sort((a, b) => b.big - a.big);
-  if (level) { wantTags(V, xs, ys, k, d); if (!V._t && !V._tn && (V._w ||= performance.now()) > performance.now() - 1600) await Promise.race([V._tp ||= new Promise(r => { V._tr = r; }), new Promise(r => setTimeout(r, 1600))]); } // 届くまで少しだけ待つと作り直しが減る
+  if (level) { wantTags(V, xs, ys, k, d); if (!fast && !V._t && !V._tn && (V._w ||= performance.now()) > performance.now() - 1600) await Promise.race([V._tp ||= new Promise(r => { V._tr = r; }), new Promise(r => setTimeout(r, 1600))]); } // 届くまで少しだけ待つと作り直しが減る
   const m = k / 2 ** 14 / EXT, ox = (x & 3) * 1024, oy = (y & 3) * 1024, px = 16 * 1 / 1024;
   const H0 = await ready(dz, X0 - 40, Y0 - 40, X0 + sc + 40, Y0 + sc + 40), H = (tx, ty) => { const h = H0(X0 + (tx - ox) * px, Y0 + (ty - oy) * px); return hasOcean && h < 1 ? 1 : h; };
-  const [lat, lon] = lonlat(16, x, y), P = region(lat, lon);
-  mb.reset(); const meta = new Float32Array(L.length * 16), ri = [], pts = [];
+  const [lat, lon] = lonlat(16, x, y);
+  const cu = culture(V, lat, lon, all, m); mb.reset(); const meta = new Float32Array(L.length * 16), ri = [], pts = [];
   for (let bi = 0; bi < L.length; bi++) {
     const b = L[bi], out = b.rings[0]; let cx = 0, cz = 0, lo = 1e9; const nn = out.length / 2;
     for (let i = 0; i < out.length; i += 2) { cx += out[i]; cz += out[i + 1]; } cx /= nn; cz /= nn;
@@ -431,14 +422,14 @@ async function cell({ x, y, k, level, d = 0 }) { // z16 セル
     if (b.br) { const a = H(b.br[0], b.br[1]), c = H(b.br[2], b.br[3]); const g = H(cx, cz); gy = Math.max(g, a + (c - a) * b.t); if (b.pil) lo = g; else lo = gy; }
     else { gy = H(cx, cz); const st = Math.max(2, Math.ceil(nn / 6) * 2); for (let i = 0; i < out.length; i += st) lo = Math.min(lo, H(out[i], out[i + 1])); }
     const y0 = b.mh ? gy + b.mh : Math.min(lo, gy) - 1.5, y1 = gy + b.h, seed = Math.floor(b.q * 255), h2 = hash(b.n, 7), h3 = hash(b.n, 13), ht = b.h - b.mh * 0;
-    let style, C, RC;
+    let style, C, RC, lk = null, fac = 0; mb.fac = 0;
     if (b.br) { style = 4; C = [168, 166, 160]; RC = [92, 93, 96]; }
     else if (b.lm) { style = b.lm === 1 ? 5 : 2; C = b.rgb; RC = b.rgb.map(v => v * .8); }
     else {
-      style = b.h > 55 ? (h2 < .55 ? 2 : 1) : b.h > 22 ? (h2 < .3 ? 1 : h2 < .4 ? 2 : 0) : b.ar > 1800 ? 3 : h2 < .12 && b.h > 10 ? 1 : 0;
-      C = style === 2 || (style === 1 && h3 < .5) ? TOWER[Math.floor(h3 * TOWER.length)] : P.w[Math.floor(h3 * P.w.length)];
+      lk = look(cu, b); style = b.h > 22 && hash(b.n, 23) < lk.res ? 0 : b.h > 55 ? (h2 < .55 ? 2 : 1) : b.h > 22 ? (h2 < .3 ? 1 : h2 < .4 ? 2 : 0) : b.ar > (lk.up >= 17 ? 6000 : 1800) ? 3 : h2 < .12 && b.h > 10 ? 1 : 0;
+      C = style === 2 || (style === 1 && h3 < .5) ? TOWER[Math.floor(h3 * TOWER.length)] : lk.w || cu.own[Math.floor(h3 * cu.own.length)].col; if (typeof C === 'string') C = parseColor(C) || [205, 198, 186];
       const pc = b.col != null && parseColor(b.col); if (pc) C = pc; else { const j = .92 + h2 * .16; C = C.map(v => Math.min(245, v * j)); }
-      RC = b.h < 14 && b.ar < 500 ? P.r[Math.floor(h2 * P.r.length)] : mixc([150, 148, 144], [118, 120, 122], h2);
+      fac = style === 0 ? (b.h < 12 && b.ar < 420 ? lk.lo : lk.mid) : style === 1 && lk.tw[0] > 3 && lk.u < .6 ? 9 : 0; RC = b.h < lk.up + 2 && b.ar < (lk.up >= 17 ? 1700 : 900) && lk.t !== 2 ? lk.r : b.h < 14 && b.ar < 500 ? mixc(lk.r, [165, 162, 156], .35) : mixc([150, 148, 144], [118, 120, 122], h2);
     }
     const i0 = mb.ni, rs = ri.length / 2; mb.style = style; mb.seed = seed; mb.kind = 0; mb.color(...C); let rad = 0;
     const R = b.rings.map(r => {
@@ -449,9 +440,11 @@ async function cell({ x, y, k, level, d = 0 }) { // z16 セル
     if (!b.br && !b.lm) { // 種別や屋根の属性から、箱ではない形を組み立てる
       const F = frame(R[0]), q = { ...b, W: F.W, L: F.L, fill: Math.min(1, b.ar / (4 * F.W * F.L || 1)), holes: R.length > 1, own: b.col != null && parseColor(b.col) }, cx_ = context(V, b); if (cx_) { q.ctx = cx_.x; q.top = cx_.top; q.round = cx_.round; } let f = pick(q, lat, lon);
       if (f && !b.known && !b.tg?.h && !b.mh) q.h = /eaves|hall/.test(f.f) ? Math.min(15, Math.max(3.6, F.W * .75 + 2.6)) : f.f === 'church' ? Math.max(6, Math.min(22, F.W * 1.1 + 3)) : f.f === 'mosque' || f.f === 'domed' ? Math.max(6, Math.min(26, F.W * 1.3 + 3)) : f.f === 'shikhara' ? Math.max(6, Math.min(34, F.W * 2.3)) : f.f === 'pagoda' ? Math.max(14, F.W * 5) : q.h; // 高さ不明なら幅から見積もる
-      if (!f && !b.mh && R.length === 1 && P !== PAL.de && b.h < 13.5 && b.ar > 25 && b.ar < 700 && r8(R[0]) && q.fill > .7) { f = { f: 'roof', rs: 'hipped', rh: Math.min(4, F.W * (.32 + h3 * .2)) }; q.h += f.rh; }
-      if (f) { const s = shape(mb, f, R, q, y0, gy, C, RC, h2, style) || (q.ctx && q.ctx.rel !== 'any' ? (q.ctx.old ? 'stone' : 'plain') : false); if (s === 'stone') { style = mb.style = 8; if (!q.own) { C = mixc([176, 162, 136], [150, 144, 132], h2); mb.color(...C); } RC = C; } else if (s === 'hall') { style = mb.style = 7; } else if (s === 'plain') { style = mb.style = 9; if (!q.own) { C = mixc([222, 208, 180], [196, 184, 164], h2); RC = mixc([150, 152, 150], [168, 150, 128], h2); } } else if (s) { shaped = 256; topY = -1e9; if (f.st !== 0 || f.f !== 'roof') { const v = mb.idx[i0] * 4; C = [mb.col[v], mb.col[v + 1], mb.col[v + 2]]; } for (let i = i0; i < mb.ni; i++) { const v = mb.idx[i]; topY = Math.max(topY, mb.pos[v * 3 + 1]); rad = Math.max(rad, Math.hypot(mb.pos[v * 3] - wx, mb.pos[v * 3 + 2] - wz)); } style = f.f === 'roof' && !f.st ? style : /pyramid|step|mastaba|shikhara/.test(f.f) ? 8 : /eaves|tenshu|pagoda/.test(f.f) ? 7 : 6; } }
-      mb.kind = 0; mb.seed = seed; if (!shaped) mb.color(...C); mb.style = style;
+      mb.fac = fac;
+      if (!f && !b.mh && R.length === 1 && lk.t !== 2 && b.h < lk.up && b.ar > 25 && b.ar < (lk.up >= 17 ? 1700 : 900) && R[0].length <= 40 && q.fill > (lk.up >= 17 ? .62 : .7)) { const g = q.fill > .8, rh = Math.min(b.known ? b.h * .42 : 7, Math.max(.9, F.W * lk.p)); f = { f: 'roof', rs: lk.t === 3 ? 'mansard' : (lk.t === 0 || lk.t === 4) && g ? 'gabled' : 'hipped', rh: lk.t === 3 ? Math.min(rh, 4.6) : rh, step: lk.t === 4 }; if (!b.known) q.h += f.rh; }
+      else if (!f && !b.mh && b.h > 38 && style < 3 && R.length === 1 && R[0].length <= 48 && q.fill > .72 && F.W > 7 && !V._o.some(o => o.ar > b.ar * .5 && inPoly(o.rings, b.bx, b.by))) { const T = lk.tw, s = T[0] + T[1] + T[2] + T[3] + T[4]; let u = hash(b.n, 19) * 14; if (u < s) { let i = 0; while ((u -= T[i]) >= 0) i++; f = { f: 'tower', i }; } } // 高層ビルの輪郭にも変化をつける
+      if (f) { const s = shape(mb, f, R, q, y0, gy, C, RC, h2, style) || (q.ctx && q.ctx.rel !== 'any' ? (q.ctx.old ? 'stone' : 'plain') : false); if (s === 'stone') { style = mb.style = 8; if (!q.own) { C = mixc([176, 162, 136], [150, 144, 132], h2); mb.color(...C); } RC = C; } else if (s === 'hall') { style = mb.style = 7; } else if (s === 'plain') { style = mb.style = 9; if (!q.own) { C = mixc([222, 208, 180], [196, 184, 164], h2); RC = mixc([150, 152, 150], [168, 150, 128], h2); } } else if (s) { shaped = 256; topY = -1e9; if (f.f !== 'tower' && (f.st !== 0 || f.f !== 'roof')) { const v = mb.idx[i0] * 4; C = [mb.col[v], mb.col[v + 1], mb.col[v + 2]]; } for (let i = i0; i < mb.ni; i++) { const v = mb.idx[i]; topY = Math.max(topY, mb.pos[v * 3 + 1]); rad = Math.max(rad, Math.hypot(mb.pos[v * 3] - wx, mb.pos[v * 3 + 2] - wz)); } style = f.f === 'tower' || (f.f === 'roof' && !f.st) ? style : /pyramid|step|mastaba|shikhara/.test(f.f) ? 8 : /eaves|tenshu|pagoda/.test(f.f) ? 7 : 6; } }
+      mb.kind = 0; mb.seed = seed; if (!shaped) mb.color(...C); mb.style = style; mb.fac = style === 0 || style === 1 ? fac : 0;
     }
     if (!shaped) {
     for (const r of R) {
@@ -460,7 +453,7 @@ async function cell({ x, y, k, level, d = 0 }) { // z16 セル
     }
     // 屋根
     const r = R[0]; mb.kind = 1; mb.color(...RC); let gable = false;
-    if (!b.br && !b.mh && r.length === 8 && b.ar < 420 && b.h < 13 && b.ar > 25 && P !== PAL.de && R.length === 1) {
+    if (!b.br && !b.lm && !b.mh && r.length === 8 && b.ar < 420 && b.h < Math.min(13, lk.up) && b.ar > 25 && lk.t !== 2 && R.length === 1) {
       const e = [0, 1, 2, 3].map(i => Math.hypot(r[(i * 2 + 2) % 8] - r[i * 2], r[(i * 2 + 3) % 8] - r[i * 2 + 1])), o = e[0] + e[2] > e[1] + e[3] ? 0 : 1, s = (e[1 - o] + e[3 - o]) / 2;
       if (Math.abs(e[0] - e[2]) < e[0] * .3 && s > 3) {
         gable = true; shaped = 256; topY = y1 + s * (.22 + h3 * .16); const p = i => [r[((i + o) & 3) * 2], r[((i + o) & 3) * 2 + 1]], A = p(0), B_ = p(1), C_ = p(2), D = p(3), rh = s * (.22 + h3 * .16), yr = y1 + rh;
@@ -477,7 +470,7 @@ async function cell({ x, y, k, level, d = 0 }) { // z16 セル
       for (let i = 0; i < T.length; i += 3) { const a = T[i], c = T[i + 1], d = T[i + 2], s = (flat[c * 2 + 1] - flat[a * 2 + 1]) * (flat[d * 2] - flat[a * 2]) - (flat[c * 2] - flat[a * 2]) * (flat[d * 2 + 1] - flat[a * 2 + 1]); s > 0 ? mb.tri(base + a, base + c, base + d) : mb.tri(base + a, base + d, base + c); }
       if (b.mh && T.length < 300) { const b2 = mb.nv; for (let i = 0; i < flat.length; i += 2) mb.v(flat[i], y0, flat[i + 1], 0, -1, 0, flat[i], flat[i + 1]); for (let i = 0; i < T.length; i += 3) { const j = mb.idx, q = mb.ni; mb.tri(b2 + T[i], b2 + T[i + 1], b2 + T[i + 2]); const a = T[i], c = T[i + 1], d = T[i + 2], s = (flat[c * 2 + 1] - flat[a * 2 + 1]) * (flat[d * 2] - flat[a * 2]) - (flat[c * 2] - flat[a * 2]) * (flat[d * 2 + 1] - flat[a * 2 + 1]); if (s > 0) { mb.idx[q + 1] = b2 + d; mb.idx[q + 2] = b2 + c; } } }
       // 屋上の室外機・塔屋
-      if (!b.br && !b.lm && style < 6 && b.h > 9 && b.ar > 90 && level) {
+      if (!b.br && !b.lm && style < 6 && b.h > (lk.tank ? 4 : 9) && b.ar > 90 && level) {
         const e = Math.atan2(r[3] - r[1], r[2] - r[0]), c = Math.cos(e), s = Math.sin(e), cnt = Math.min(5, 1 + Math.floor(b.ar / 260)); mb.style = 4;
         for (let t = 0, d = 0; t < 14 && d < cnt; t++) {
           const a = hash(b.n, t, 1), f = hash(b.n, t, 2), g = hash(b.n, t, 3), x = wx + (a - .5) * rad * 1.3, z = wz + (f - .5) * rad * 1.3, hs = 1 + g * Math.min(3, rad * .16);
@@ -489,24 +482,24 @@ async function cell({ x, y, k, level, d = 0 }) { // z16 セル
     }
     meta.set([b.n, gy, y0, topY, wx, wz, rad, i0, mb.ni - i0, rs, R.length, (C[0] << 16) | (C[1] << 8) | C[2], style, seed + shaped, b.ar, b.mh], bi * 16);
   }
-  const geo = mb.out(), trees = level ? plant(V, x, y, k, m, H, ox, oy, lat) : new Float32Array(0), RI = Int32Array.from(ri), PT = Float32Array.from(pts);
+  const geo = mb.out(), trees = level ? plant(V, x, y, k, m, H, ox, oy, lat, lon) : new Float32Array(0), RI = Int32Array.from(ri), PT = Float32Array.from(pts);
   return [{ geo, meta, ri: RI, pts: PT, trees, pois: pois(V, k).filter(p => p.cell === id), tg: V._t === 1 }, [geo.pos.buffer, geo.nor.buffer, geo.col.buffer, geo.uv.buffer, geo.info.buffer, geo.idx.buffer, meta.buffer, RI.buffer, PT.buffer, trees.buffer]];
 }
-function plant(V, x, y, k, m, H, ox, oy, lat) {
-  const S = 112, [, c] = ctxOf('mask', S), w = 1 / m;
+function plant(V, x, y, k, m, H, ox, oy, lat, lon) {
+  const { dry, cold } = climate(lat, lon), S = 112, [, c] = ctxOf('mask', S), w = 1 / m;
   c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#000'; c.fillRect(0, 0, S, S); view(c, S, 16, x, y, 14, x >> 2, y >> 2, 2); c.lineCap = 'round';
   for (const f of V.landcover || []) if (f.type === 3 && /wood|grass/.test(f.p.class)) { c.fillStyle = f.p.class === 'wood' ? '#a00' : '#180000'; pathOf(c, f, 1); c.fill(); }
   const R = roadsBy(V);
   for (const q of ['tertiary', 'secondary', 'primary', 'trunk']) if (R[q]) lines(c, R[q], (ROAD[q] + 9) * w, '#500000');
   for (const q of ORDER) if (R[q]) lines(c, R[q], (ROAD[q] + 1.5) * w, '#000');
-  c.fillStyle = '#000'; c.strokeStyle = '#000'; c.lineWidth = 4 * w; for (const f of V.building || []) if (f.type === 3) { pathOf(c, f, 1); c.fill(); c.stroke(); }
+  c.fillStyle = '#000'; c.strokeStyle = '#000'; c.lineWidth = 4 * w; c.beginPath(); for (const f of V.building || []) if (f.type === 3) for (let q = 0; q < f.g.length; q++) if (seen(f, q, 4 * w)) { const r = f.g[q]; c.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) c.lineTo(r[i], r[i + 1]); c.closePath(); } c.fill(); c.stroke(); // まとめて 1 回で塗る
   for (const f of V.water || []) if (f.type === 3) { pathOf(c, f, 1); c.fill(); }
   const d = c.getImageData(0, 0, S, S).data, st = 1024 / S, o = [];
   const cand = []; for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const v = d[(j * S + i) * 4]; if (v > 8 && hash(i + x * S, j + y * S) < v / 400) cand.push(i, j); }
-  const keep = Math.min(1, 480 / (cand.length / 2));
+  const keep = Math.min(1, 480 / (cand.length / 2)) * (1 - dry * .55);
   for (let q = 0; q < cand.length; q += 2) {
     const i = cand[q], j = cand[q + 1]; if (hash(i, j, 5) > keep) continue; const tx = ox + (i + hash(i, j, 6)) * st, ty = oy + (j + hash(i, j, 7)) * st, h = H(tx, ty);
-    const con = Math.abs(lat) > 52 || h > 1100 ? .75 : .12; o.push((tx - ox) * m, h, (ty - oy) * m, (.7 + hash(i, j, 8) * .7) * (hash(i, j, 9) < con ? -1 : 1));
+    const con = Math.max(cold < 14 && h > 1100 ? .75 : 0, Math.max(.0, Math.min(.85, (3 - cold) / 9)), cold < 14 ? .12 : 0), pa = Math.max(0, Math.min(.75, (cold - 11) / 9 + dry * .25)), s = .7 + hash(i, j, 8) * .7, u = hash(i, j, 9); o.push((tx - ox) * m, h, (ty - oy) * m, u < con ? -s : u > 1 - pa ? s + 10 : s); // 負=針葉樹, 10 以上=ヤシ
   }
   return Float32Array.from(o);
 }
@@ -527,6 +520,6 @@ async function map({ z, x, y, res }) {
 const API = { ground, cell, map, roads };
 onmessage = async ({ data: q }) => {
   if (q.op === 'init') { TILES = q.tiles; return; }
-  try { const [r, t] = await API[q.op](q); postMessage({ id: q.id, r }, t); }
+  try { await regions; const [r, t] = await API[q.op](q); postMessage({ id: q.id, r }, t); }
   catch (e) { postMessage({ id: q.id, err: String(e && e.stack || e) }); }
 };

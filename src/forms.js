@@ -137,11 +137,20 @@ export function shape(mb, f, R, b, y0, gy, C, RC, q, wst) { // 戻り値 false �
   }
   if (f.f === 'castle') { const c = own ? C : pal(STONE), m = wall(c, 9), t = cap(c, 8), cr = tc || [92, 98, 110]; loft(mb, P, F, hip, [[1, y0, m], [1, gy + H * .72, t], [.94, gy + H * .72, tile(cr)], [.3, top, cap(cr)]], O); const tr = clamp(W * .24, 1.6, 6); for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const a = u * (L - tr), e = v * (W - tr); if (inside(a, e)) { const [x, z] = at(F, a, e); spin(mb, F, x, z, tr, [[1.05, y0, wall(c, 8)], [1, gy + H, cap(c)], [1.18, gy + H + .1, wall(c, 8)], [1.18, gy + H * 1.08, cap(cr)], [1.18, gy + H * 1.08 + .05, cap(cr)], [0, gy + H * 1.08 + tr * 2.3, cap(cr)]], gy, 14); } } return true; }
   if (f.f === 'bowl') { const m = wall(C, 9), t = cap([188, 188, 184]), g = cap([92, 132, 66]); loft(mb, P, F, hip, [[1, y0, m], [1, top, t], [.9, top + .5, t], [.6, gy + 1.5, g]], O); return true; }
+  if (f.f === 'tower') { // 高層ビル：段々・先細り・冠・基壇・尖塔
+    const m = wall(C, wst), t = cap(RC, 4), e = .72 + q * .14, h1 = gy + H * (.5 + q * .2), pr = [[1, y0, m]];
+    if (f.i === 0 || f.i === 4) { pr.push([1, h1, t], [e, h1, m]); const h2 = mix(h1, top, .55); pr.push([e, h2, t], [e * .8, h2, m], [e * .8, top, t]); }
+    else if (f.i === 1) for (let i = 1; i <= 6; i++) pr.push([1 - (.22 + q * .2) * (i / 6) ** 1.8, gy + H * i / 6, i < 6 ? m : t]);
+    else if (f.i === 2) { const h2 = top - Math.min(9, H * .1); pr.push([1, h2, t], [.88, h2, m], [.88, top - 1.6, wall(C.map(v => v * .75), 6)], [.93, top, t]); }
+    else { const h2 = gy + Math.min(18, H * .22); pr.push([1, h2, t], [.8, h2, m], [.8, top, t]); }
+    loft(mb, [...r], F, hip * .6, pr, O); if (f.i === 4) spin(mb, F, F.x, F.z, Math.min(2.2, W * .16), [[1, top, cap([150, 156, 162])], [.6, top + H * .06, cap([150, 156, 162])], [0, top + H * .2, cap([150, 156, 162])]], gy, 6); return true;
+  }
   if (f.f === 'roof') {
     const rs = f.rs, cr = tc || (f.st === 8 ? C : RC), m = wall(C, f.st || wst), md = cap(cr); let rh = f.rh; if (!rh) rh = /dome|onion|cone|conical|tent/.test(rs) ? Math.min(H * .75, W * (/onion|cone|conical|tent/.test(rs) ? 1.6 : 1)) : Math.min(H * .45, W * (/pyram/.test(rs) ? .8 : .6)); rh = clamp(rh, .5, H); const wt = top - rh, y = b.mh ? base : y0, pre = wt > y + .2 ? [[1, y, m]] : [];
     if (/dome|onion|round$|cone|conical|tent|pyram/.test(rs)) { const pr = /dome/.test(rs) || (rs === 'round' && W / L > .75) ? dome(wt, rh, md) : /onion/.test(rs) ? dome(wt, rh, md, .16, 9) : rs === 'round' ? null : [[1, wt, /pyram|tent/.test(rs) ? tile(cr) : md], [0, top, md]]; if (pr) { loft(mb, [...r], F, 0, [...pre, ...pr], { gy, smooth: r.length >= 16 && !/pyram/.test(rs) }); return true; } const p2 = dome(wt, rh, md).map(e => [e[0], e[1], md]); loft(mb, P, F, L, [...pre, ...p2], O); return true; }
     if (/skillion|lean_to/.test(rs)) return false; const gab = /gabled|saltbox|gambrel/.test(rs), hr = gab ? L : /half/.test(rs) ? L - W * .4 : hip; if (gab && !box) return false;
-    const steep = /mansard|gambrel/.test(rs) ? [[.78, wt + rh * .72, gab ? { ...m, st: 6 } : tile(cr)]] : []; loft(mb, P, F, hr, [...pre, [1, wt, gab ? { ...m, st: 6 } : tile(cr)], ...steep, [0, top, tile(cr)]], O); if (gab) slab(mb, F, L + .2, W + .3, wt - .1, top + .1, tile(cr), steep.length ? [.78, wt + rh * .72 + .1] : 0); return true;
+    const steep = /mansard|gambrel/.test(rs) ? [[.78, wt + rh * .72, gab ? { ...m, st: 6 } : tile(cr)]] : []; loft(mb, P, F, hr, [...pre, [1, wt, gab ? { ...m, st: 6 } : tile(cr)], ...steep, [0, top, tile(cr)]], O); if (gab) slab(mb, F, f.step ? L - .3 : L + .2, W + .3, wt - .1, top + .1, tile(cr), steep.length ? [.78, wt + rh * .72 + .1] : 0);
+    if (f.step) for (const s of [-1, 1]) for (let i = 0; i < 4; i++) { const w = W * (1 - i / 4) + .1, a = wt + rh * i / 4 - .2, u = s * (L - .2), [x, z] = at(F, u, 0); loft(mb, rect(F, u, 0, .22, w), { ...F, x, z, L: .22, W: w }, 0, [[1, a, { ...m, st: 6 }], [1, a + rh / 4 + .5, cap([214, 206, 190])]], O); } return true; // 段つきの破風
   }
   return false;
 }

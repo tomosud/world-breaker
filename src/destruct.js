@@ -25,7 +25,7 @@ function cut(P, g) { const o = [], n = P.length; for (let i = 0; i < n; i++) { c
 export class Broken {
   constructor(w, c, i) {
     this.w = w; const m = c.meta, o = i * 16; this.key = w.bkey(c, i); this.ox = c.ox; this.oz = c.oz; this.gy = m[o + 1]; this.y0 = m[o + 2]; this.y1 = m[o + 3]; this.cx = m[o + 4]; this.cz = m[o + 5]; this.rad = m[o + 6];
-    this.C = [m[o + 11] >> 16 & 255, m[o + 11] >> 8 & 255, m[o + 11] & 255]; this.style = m[o + 12]; this.seed = m[o + 13] & 255; const sk = this.sk = w.skin(c, i); this.mh = m[o + 15]; const ar = Math.max(4, m[o + 14]);
+    this.C = [m[o + 11] >> 16 & 255, m[o + 11] >> 8 & 255, m[o + 11] & 255]; this.style = m[o + 12]; this.seed = m[o + 13] & 255; const ge = c.mesh?.geometry; this.fac = ge ? ge.attributes.aInfo.array[ge.index.array[m[o + 7]] * 4 + 3] || 0 : 0; const sk = this.sk = w.skin(c, i); this.mh = m[o + 15]; const ar = Math.max(4, m[o + 14]);
     this.R = w.rings(c, i).map(r => r.slice()); this.base = this.mh ? this.y0 : this.gy; const H = this.y1 - this.base, r = this.R[0];
     let bl = 0, ang = 0; for (let k = 0; k < r.length; k += 2) { const j = (k + 2) % r.length, a = r[j] - r[k], b = r[j + 1] - r[k + 1], l = a * a + b * b; if (l > bl) { bl = l; ang = Math.atan2(b, a); } }
     const cs = this.cs = Math.cos(ang), sn = this.sn = Math.sin(ang); let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
@@ -51,7 +51,7 @@ export class Broken {
       this.sf = new Map(); const g = sk.g.attributes, A = (n, v, k) => g[n].array[v * g[n].itemSize + k], X = (i, j) => { const p = G(i, j); if (i > 0 && i < nx && j > 0 && j < nz) return p; const a = i === 0 ? a0 - 60 : i === nx ? a1 + 60 : a0 + (i + (hash(i, j, sd) - .5) * .62) * this.sa, b = j === 0 ? b0 - 60 : j === nz ? b1 + 60 : b0 + (j + (hash(i, j, sd + 7) - .5) * .62) * this.sb; return [a * cs - b * sn, a * sn + b * cs]; };
       const own = (i, j) => { let c = this.cols[j * nx + i]; if (c) return c; let bd = 1e9; for (const q of this.list) { const d = (q.i - i) ** 2 + (q.j - j) ** 2; if (d < bd) { bd = d; c = q; } } return c; };
       for (let q = 0; q < sk.idx.length; q += 3) {
-        const v = [sk.idx[q], sk.idx[q + 1], sk.idx[q + 2]], T = v.map(e => [A('position', e, 0), A('position', e, 1), A('position', e, 2), A('normal', e, 0) / 127, A('normal', e, 1) / 127, A('normal', e, 2) / 127, A('aUv', e, 0), A('aUv', e, 1)]), h = [A('aCol', v[0], 0), A('aCol', v[0], 1), A('aCol', v[0], 2), A('aInfo', v[0], 0), A('aInfo', v[0], 1), A('aInfo', v[0], 2)];
+        const v = [sk.idx[q], sk.idx[q + 1], sk.idx[q + 2]], T = v.map(e => [A('position', e, 0), A('position', e, 1), A('position', e, 2), A('normal', e, 0) / 127, A('normal', e, 1) / 127, A('normal', e, 2) / 127, A('aUv', e, 0), A('aUv', e, 1)]), h = [A('aCol', v[0], 0), A('aCol', v[0], 1), A('aCol', v[0], 2), A('aInfo', v[0], 0), A('aInfo', v[0], 1), A('aInfo', v[0], 2), A('aInfo', v[0], 3)];
         const u = T.map(p => (p[0] * cs + p[2] * sn - a0) / this.sa), s = T.map(p => (-p[0] * sn + p[2] * cs - b0) / this.sb), lim = (v, n) => Math.max(0, Math.min(n - 1, v)); for (let j = lim(Math.floor(Math.min(...s) - .35), nz), j1 = lim(Math.floor(Math.max(...s) + .35), nz); j <= j1; j++) for (let i = lim(Math.floor(Math.min(...u) - .35), nx), i1 = lim(Math.floor(Math.max(...u) + .35), nx); i <= i1; i++) {
           const Q = [X(i, j), X(i + 1, j), X(i + 1, j + 1), X(i, j + 1)]; let p = T; for (let e = 0; e < 4 && p.length > 2; e++) { const a = Q[e], b = Q[(e + 1) & 3], dx = b[0] - a[0], dz = b[1] - a[1]; p = cut(p, w => dx * (w[2] - a[1]) - dz * (w[0] - a[0])); } if (p.length < 3) continue;
           const c = own(i, j); if (!c) continue; let lo = 1e9, hi = -1e9; for (const w of p) { lo = Math.min(lo, w[1]); hi = Math.max(hi, w[1]); } const K = v => Math.max(0, Math.min(nl - 1, Math.floor((v - this.base) / this.lh)));
@@ -72,8 +72,8 @@ export class Broken {
   }
   geo(M, rubble) {
     mb.reset(); const nl = this.nl, O = this.org;
-    if (O) for (const [id, L] of this.sf) if (M[id]) for (const [f, h] of L) { mb.color(h[0], h[1], h[2]); mb.style = h[3]; mb.seed = h[4]; mb.kind = h[5]; const b = mb.nv; for (const v of f) mb.v(...v); for (let e = 1; e + 1 < f.length; e++) mb.tri(b, b + e, b + e + 1); }
-    mb.style = this.style; mb.seed = this.seed;
+    if (O) for (const [id, L] of this.sf) if (M[id]) for (const [f, h] of L) { mb.color(h[0], h[1], h[2]); mb.style = h[3]; mb.seed = h[4]; mb.kind = h[5]; mb.fac = h[6]; const b = mb.nv; for (const v of f) mb.v(...v); for (let e = 1; e + 1 < f.length; e++) mb.tri(b, b + e, b + e + 1); }
+    mb.style = this.style; mb.seed = this.seed; mb.fac = this.fac;
     for (const c of this.list) for (let k = 0; k < nl; k++) {
       if (!M[c.n * nl + k]) continue;
       for (const p of c.P) for (let e = 0, n = p.length; e < n; e += 3) {
@@ -100,27 +100,27 @@ export class Broken {
     this.mesh.visible = g.index.count > 0;
   }
   colAt(x, z) { const a = x * this.cs + z * this.sn - this.a0, b = -x * this.sn + z * this.cs - this.b0, i = Math.floor(a / this.sa), j = Math.floor(b / this.sb); return i < 0 || j < 0 || i >= this.nx || j >= this.nz ? null : this.cols[j * this.nx + i]; }
-  solid(x, y, z) { if (y < this.y0 || y > this.y1) return false; const c = this.colAt(x, z); if (!c) return false; const k = Math.max(0, Math.min(this.nl - 1, Math.floor((y - this.base) / this.lh))); return !!this.alive[c.n * this.nl + k] && (!this.sk || y <= this.sk.at(x, z)) && inPoly(this.R, x, z); }
+  solid(x, y, z, A = this.alive) { if (y < this.y0 || y > this.y1) return false; const c = this.colAt(x, z); if (!c) return false; const k = Math.max(0, Math.min(this.nl - 1, Math.floor((y - this.base) / this.lh))); return !!A[c.n * this.nl + k] && (!this.sk || y <= this.sk.at(x, z)) && inPoly(this.R, x, z); }
   topUnder(x, y, z) { const c = this.colAt(x, z); if (!c || !inPoly(this.R, x, z)) return -1e9; for (let k = Math.min(this.nl - 1, Math.floor((y - this.base) / this.lh)); k >= 0; k--) if (this.alive[c.n * this.nl + k]) return this.sk ? Math.min(this.base + (k + 1) * this.lh, this.sk.at(x, z)) : this.base + (k + 1) * this.lh; return this.gy + .5; }
-  ray(x, y, z, d, T) {
-    if (!this.left) return T; const qx = this.cx - x, qz = this.cz - z, dh = Math.hypot(d.x, d.z), st = Math.min(this.S, this.lh) * .3; let t0 = 0, t1 = T;
+  ray(x, y, z, d, T, A) { // A: 落下中のかたまりを調べるときの残りマス
+    if (!A && !this.left) return T; const qx = this.cx - x, qz = this.cz - z, dh = Math.hypot(d.x, d.z), st = Math.min(this.S, this.lh) * .3; let t0 = 0, t1 = T;
     if (dh > .01) { const tc = (qx * d.x + qz * d.z) / dh / dh, h = this.rad / dh; t0 = Math.max(0, tc - h); t1 = Math.min(T, tc + h); }
     if (Math.abs(d.y) > 1e-4) { const a = (this.y0 - y) / d.y, b = (this.y1 - y) / d.y; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); } else if (y < this.y0 || y > this.y1) return T;
-    for (let t = t0; t < t1; t += st) if (this.solid(x + d.x * t, y + d.y * t, z + d.z * t)) return t; return T;
+    for (let t = t0; t < t1; t += st) if (this.solid(x + d.x * t, y + d.y * t, z + d.z * t, A)) return t; return T;
   }
-  hit(x, y, z, r, out) { // 球で削る。座標はセル相対
+  hit(x, y, z, r, out, A = this.alive) { // 球で削る。座標はセル相対
     let n = 0; const nl = this.nl, R = r + this.S * .3;
-    for (const c of this.list) { const dx = c.cx - x, dz = c.cz - z, h = dx * dx + dz * dz; if (h > R * R) continue; for (let k = 0; k < nl; k++) { const q = c.n * nl + k; if (!this.alive[q]) continue; const yy = this.base + (k + .5) * this.lh, dy = Math.max(0, Math.abs(yy - y) - this.lh * .4), D = Math.sqrt(h + dy * dy); if (D < R * (.72 + .36 * hash(q, 77))) { this.alive[q] = 0; n++; out.push(c, k); } } }
-    if (n) { this.left -= n; this.dirty = true; } return n;
+    for (const c of this.list) { const dx = c.cx - x, dz = c.cz - z, h = dx * dx + dz * dz; if (h > R * R) continue; for (let k = 0; k < nl; k++) { const q = c.n * nl + k; if (!A[q]) continue; const yy = this.base + (k + .5) * this.lh, dy = Math.max(0, Math.abs(yy - y) - this.lh * .4), D = Math.sqrt(h + dy * dy); if (D < R * (.72 + .36 * hash(q, 77))) { A[q] = 0; n++; out.push(c, k); } } }
+    if (n && A === this.alive) { this.left -= n; this.dirty = true; } return n;
   }
-  slice(o, d0, d1, n, len, out) { // d0→d1 に振った光線の面が通るかたまりだけを抜く。o はセル相対
+  slice(o, d0, d1, n, len, out, A = this.alive) { // d0→d1 に振った光線の面が通るかたまりだけを抜く。o はセル相対
     let k0 = 0; const nl = this.nl, S = Math.max(this.sa, this.sb), hs = S * .5, hn = n ? .5 * (S * Math.hypot(n.x, n.z) + this.lh * Math.abs(n.y)) * .92 : 0, tol = hs * .9;
     for (const c of this.list) { const x = c.cx - o.x, z = c.cz - o.z; for (let k = 0; k < nl; k++) {
-      const q = c.n * nl + k; if (!this.alive[q]) continue; const y = this.base + (k + .5) * this.lh - o.y, a1 = x * d1.x + y * d1.y + z * d1.z; if (a1 < 0 || a1 > len + hs) continue;
+      const q = c.n * nl + k; if (!A[q]) continue; const y = this.base + (k + .5) * this.lh - o.y, a1 = x * d1.x + y * d1.y + z * d1.z; if (a1 < 0 || a1 > len + hs) continue;
       if (n) { const h = x * n.x + y * n.y + z * n.z; if (Math.abs(h) > hn) continue; const s0 = (d0.y * z - d0.z * y) * n.x + (d0.z * x - d0.x * z) * n.y + (d0.x * y - d0.y * x) * n.z, s1 = (y * d1.z - z * d1.y) * n.x + (z * d1.x - x * d1.z) * n.y + (x * d1.y - y * d1.x) * n.z; if (s0 < -tol || s1 < -tol) continue; }
       else { const ex = x - d1.x * a1, ey = y - d1.y * a1, ez = z - d1.z * a1; if (Math.hypot(ex, ez) > hs || Math.abs(ey) > this.lh * .52 + hs * .1) continue; }
-      this.alive[q] = 0; k0++; out.push(c, k); } }
-    if (k0) { this.left -= k0; this.dirty = true; } return k0;
+      A[q] = 0; k0++; out.push(c, k); } }
+    if (k0 && A === this.alive) { this.left -= k0; this.dirty = true; } return k0;
   }
   worth() { let a = 0; for (const c of this.list) a += c.A; return a * this.lh * (this.total / this.nc) * PRICE[this.style]; }
   unsupported() { // 支えを失った部分を連結成分ごとに返す
@@ -143,23 +143,55 @@ export class Broken {
   }
 }
 
-class Falling {
-  constructor(B, L) {
-    this.B = B; this.M = new Uint8Array(B.alive.length); let x = 0, z = 0, y = 1e9; for (const q of L) { this.M[q] = 1; B.alive[q] = 0; const c = B.list[q / B.nl | 0]; x += c.cx; z += c.cz; y = Math.min(y, q % B.nl); }
-    B.left -= L.length; B.dirty = true; this.n = this.n0 = L.length; x /= L.length; z /= L.length; this.px = x; this.pz = z; this.py = B.base + y * B.lh; let sx = 0, sz = 0, n = 0; for (const c of B.list) if (B.alive[c.n * B.nl + Math.max(0, y - 1)]) { sx += c.cx; sz += c.cz; n++; }
-    const dx = n ? x - sx / n : hash(L.length, y) - .5, dz = n ? z - sz / n : hash(y, L.length) - .5, l = Math.hypot(dx, dz) || 1; this.ax = new THREE.Vector3(dz / l, 0, -dx / l); this.lean = Math.min(.05, l / B.rad * .12) + .006; this.ang = 0; this.v = 0; this.drop = 0;
-    this.g = new THREE.Group(); this.mesh = new THREE.Mesh(B.geo(this.M, false), buildingMat); this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.position.set(-x, -this.py, -z); this.g.add(this.mesh); this.g.position.set(B.ox + x, this.py, B.oz + z); B.w.scene.add(this.g); this.t = 0;
+const V = () => new THREE.Vector3(), t1 = V(), t2 = V(), q1 = new THREE.Quaternion(), FMAX = 22; // FMAX: 同時に落ちる大きなかたまりの上限
+class Falling { // 落下中のかたまり。落ちている間も削れ、切れ、離れた部分は別々に落ちる
+  constructor(B, L, P) { // P: 割れる前のかたまり（空中で割れたとき）
+    this.B = B; this.M = new Uint8Array(B.alive.length); const nl = B.nl; let x = 0, z = 0, y = 1e9; for (const q of L) { this.M[q] = 1; if (!P) B.alive[q] = 0; const c = B.list[q / nl | 0]; x += c.cx; z += c.cz; y = Math.min(y, q % nl); }
+    this.n = L.length; x /= L.length; z /= L.length; this.px = x; this.pz = z; this.py = B.base + y * B.lh; this.q0 = new THREE.Quaternion(); this.ang = 0; this.vx = this.vz = this.sx = this.sz = 0; this.t = 0; this.dirty = false; this.at = 0; this.ms = 2;
+    this.g = new THREE.Group(); this.mesh = new THREE.Mesh(undefined, buildingMat); this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.position.set(-x, -this.py, -z); this.g.add(this.mesh); B.w.scene.add(this.g); let dx, dz;
+    if (P) { // 見た目の位置と向き、落ちる勢いを引き継ぐ
+      P.world(x, this.py, z, this.g.position); this.q0.copy(P.g.quaternion); this.drop = P.drop; this.v = P.v * (.55 + hash(L[0], y) * .4); this.t = P.t; this.sx = P.sx; this.sz = P.sz; dx = x - P.px; dz = z - P.pz; const l = Math.hypot(dx, dz) || 1, s = 2 + hash(y, L[0]) * 3; this.vx = P.vx + dx / l * s; this.vz = P.vz + dz / l * s;
+    } else {
+      B.left -= L.length; B.dirty = true; let sx = 0, sz = 0, n = 0; for (const c of B.list) if (B.alive[c.n * nl + Math.max(0, y - 1)]) { sx += c.cx; sz += c.cz; n++; }
+      dx = n ? x - sx / n : hash(L.length, y) - .5; dz = n ? z - sz / n : hash(y, L.length) - .5; this.v = this.drop = 0; this.g.position.set(B.ox + x, this.py, B.oz + z);
+    }
+    const l = Math.hypot(dx, dz) || 1; this.ax = new THREE.Vector3(dz / l, 0, -dx / l); this.lean = Math.min(.05, l / B.rad * .12) + (P ? .05 : .006); this.max = P ? .75 : .42; this.x0 = this.g.position.x; this.z0 = this.g.position.z; this.s0 = this.sx; this.r0 = this.sz; this.y0 = this.g.position.y + this.drop; this.g.quaternion.copy(this.q0); this.build();
+  }
+  build() { // 見た目を作り直す。続けて削られても、かかった時間に応じて間隔をあける
+    const t = performance.now(), B = this.B, nl = B.nl; let a = 1e9, b = -1e9, c = 1e9, d = -1e9, e = 1e9, f = -1e9; for (const q of B.list) for (let k = 0; k < nl; k++) if (this.M[q.n * nl + k]) { a = Math.min(a, q.cx); b = Math.max(b, q.cx); c = Math.min(c, q.cz); d = Math.max(d, q.cz); e = Math.min(e, k); f = Math.max(f, k + 1); }
+    this.cx = (a + b) / 2; this.cz = (c + d) / 2; this.cy = B.base + (e + f) / 2 * B.lh; this.r = Math.hypot(b - a, d - c, (f - e) * B.lh) / 2 + B.S; this.mesh.geometry.dispose(); this.mesh.geometry = B.geo(this.M, false); this.dirty = false; this.at = t; this.ms = performance.now() - t;
+  }
+  world(x, y, z, o) { return o.set(x - this.px, y - this.py, z - this.pz).applyQuaternion(this.g.quaternion).add(this.g.position); }
+  local(p, o) { return o.copy(p).sub(this.g.position).applyQuaternion(q1.copy(this.g.quaternion).invert()).add(t2.set(this.px, this.py, this.pz)); }
+  far(p) { return this.world(this.cx, this.cy, this.cz, t1).distanceTo(p) - this.r; }
+  ray(o, d, T) {
+    const c = this.world(this.cx, this.cy, this.cz, t1).sub(o), a = c.dot(d), h = c.lengthSq() - a * a; if (h > this.r * this.r || a < -this.r || a - this.r > T) return T;
+    const l = this.local(o, V()), u = d.clone().applyQuaternion(q1.copy(this.g.quaternion).invert()); return this.B.ray(l.x, l.y, l.z, u, T, this.M);
+  }
+  hit(p, r, kick, out) {
+    if (this.far(p) > r) return 0; const l = this.local(p, V()), n = this.B.hit(l.x, l.y, l.z, r, out, this.M); if (!n) return 0; this.n -= n; this.dirty = true;
+    const c = this.world(this.cx, this.cy, this.cz, t1).sub(p), s = kick * Math.min(9, r * .5) * Math.min(1, r / this.r) / (c.length() || 1); this.vx += c.x * s; this.vz += c.z * s; this.v = Math.max(-3, this.v - Math.max(0, c.y * s) - Math.abs(kick) * 1.5); this.lean = Math.min(.5, this.lean + .05 * Math.abs(kick)); return n;
+  }
+  slice(u, out) {
+    const c = this.world(this.cx, this.cy, this.cz, t1).sub(u.o), a = Math.max(0, c.dot(u.d1)); if (a > u.len + this.r || c.lengthSq() - a * a > (this.r + a * u.d0.distanceTo(u.d1)) ** 2) return 0;
+    const l = this.local(u.o, V()), R = v => v && v.clone().applyQuaternion(q1.copy(this.g.quaternion).invert()), n = this.B.slice(l, R(u.d0), R(u.d1), R(u.N), u.len, out, this.M); this.n -= n; if (n) this.dirty = true; return n;
+  }
+  split(D) { // つながりが切れた部分を分ける。小さいものは破片、大きいものは別のかたまりにする
+    const { B, M } = this, nl = B.nl, seen = new Uint8Array(M.length), P = [];
+    for (let s = 0; s < M.length; s++) { if (!M[s] || seen[s]) continue; const q = [s], L = []; seen[s] = 1; while (q.length) { const v = q.pop(); L.push(v); const c = B.list[v / nl | 0], k = v % nl, t = p => { if (M[p] && !seen[p]) { seen[p] = 1; q.push(p); } }; if (k) t(v - 1); if (k < nl - 1) t(v + 1); for (let e = 0; e < 4; e++) { const b = B.nb(c, e); if (b) t(b.n * nl + k); } } P.push(L); }
+    P.sort((a, b) => b.length - a.length); const g = []; let made = 0;
+    P.forEach((L, i) => { if (L.length < 5) for (const q of L) { M[q] = 0; g.push(B.list[q / nl | 0], q % nl); } else if (i && made < 3 && D.fall.length + D.born.length < FMAX) { for (const q of L) M[q] = 0; made++; D.born.push(new Falling(B, L, this)); } else return; this.n -= L.length; });
+    if (g.length) { this.world(this.cx, this.cy, this.cz, t1); D.debris(B, g, t1.x, t1.y, t1.z, .35, this); }
   }
   step(dt, D) {
-    const B = this.B, nl = B.nl; this.t += dt; this.v += 17 * dt; this.drop += this.v * dt; this.lean *= 1 + dt * 1.1; this.ang = Math.min(.42, this.ang + this.lean * dt); const gone = []; let low = 1e9;
+    const B = this.B, nl = B.nl; this.t += dt; this.v += 17 * dt; this.drop += this.v * dt; this.lean *= 1 + dt * 1.1; this.ang = Math.min(this.max, this.ang + this.lean * dt); const gone = [], lim = B.S * 2.5; this.vx *= 1 - dt * .5; this.vz *= 1 - dt * .5; this.sx = Math.max(-lim, Math.min(lim, this.sx + this.vx * dt)); this.sz = Math.max(-lim, Math.min(lim, this.sz + this.vz * dt));
     for (const c of B.list) {
       let k = 0; const o = c.n * nl; while (k < nl && !this.M[o + k]) k++; if (k === nl) continue; let s = k - 1; while (s >= 0 && !B.alive[o + s]) s--;
       let gap = B.base + k * B.lh - (s >= 0 ? B.base + (s + 1) * B.lh : B.gy); if (B.mh && s < 0) gap = B.y0 - B.gy + k * B.lh;
       while (k < nl && this.drop > gap) { if (this.M[o + k]) { this.M[o + k] = 0; this.n--; gone.push(c, k); if (s >= 0 && hash(o + k, this.n) < .8) { B.alive[o + s] = 0; B.left--; B.dirty = true; gone.push(c, s); s--; while (s >= 0 && !B.alive[o + s]) s--; } } k++; gap += B.lh; }
-      low = Math.min(low, gap);
     }
-    if (gone.length) { this.v = Math.max(5, this.v * .9); D.crushed(B, gone, this); if (this.n > 0) { this.mesh.geometry.dispose(); this.mesh.geometry = B.geo(this.M, false); } }
-    this.g.position.y = this.py - this.drop; this.g.quaternion.setFromAxisAngle(this.ax, this.ang); return this.n > 0 && this.t < 30;
+    if (gone.length) { this.v = Math.max(5, this.v * .9); this.dirty = true; D.crushed(B, gone, this); }
+    this.g.position.set(this.x0 + this.sx - this.s0, this.y0 - this.drop, this.z0 + this.sz - this.r0); this.g.quaternion.setFromAxisAngle(this.ax, this.ang).multiply(this.q0); return this.n > 0 && this.t < 30;
   }
   end() { this.g.removeFromParent(); this.mesh.geometry.dispose(); }
 }
@@ -167,16 +199,18 @@ class Falling {
 const ND = 2400;
 export class Destruction {
   constructor(w, fx, audio) {
-    this.w = w; this.fx = fx; this.audio = audio; this.q = []; this.fall = []; this.dirty = new Set(); this.check = new Set(); this.time = 0; this.shake = 0; this.score = { cells: 0, blds: 0, yen: 0, trees: 0 }; this.onBreak = () => { }; this.onBlast = () => { }; this.onCrush = () => { }; this.onGas = () => { }; this.gas = []; this.gain = 0; this.onDent = () => { };
+    this.w = w; this.fx = fx; this.audio = audio; this.q = []; this.fall = []; this.born = []; this.at = new THREE.Vector3(); this.dirty = new Set(); this.check = new Set(); this.time = 0; this.shake = 0; this.score = { cells: 0, blds: 0, yen: 0, trees: 0 }; this.onBreak = () => { }; this.onBlast = () => { }; this.onCrush = () => { }; this.onGas = () => { }; this.gas = []; this.gain = 0; this.onDent = () => { };
     const g = new THREE.BoxGeometry(1, 1, 1, 1, 1, 1).toNonIndexed(), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); p.setXYZ(i, x * (.7 + hash(x * 9, y * 9, z * 9) * .6), y * (.6 + hash(y * 9, z * 9, x * 9) * .7), z * (.7 + hash(z * 9, x * 9, y * 9) * .6)); } g.computeVertexNormals();
     this.im = new THREE.InstancedMesh(g, simple({}, 'float n=vn(vWP.xz*3.+vWP.y*2.); diffuseColor.rgb*=.65+.6*n;', 'debris'), ND); this.im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(ND * 3), 3); this.im.instanceMatrix.array.fill(0); this.im.frustumCulled = false; this.im.castShadow = this.im.receiveShadow = true; w.scene.add(this.im);
     this.dp = new Float32Array(ND * 3); this.dv = new Float32Array(ND * 3); this.da = new Float32Array(ND * 4); this.ds = new Float32Array(ND * 3); this.dw = new Float32Array(ND); this.dg = new Float32Array(ND); this.on = new Uint8Array(ND); this.head = 0; this.attract = []; this.m4 = new THREE.Matrix4(); this.qt = new THREE.Quaternion(); this.v1 = new THREE.Vector3(); this.v2 = new THREE.Vector3(); this.v3 = new THREE.Vector3();
   }
-  reset() { this.q.length = this.gas.length = 0; for (const f of this.fall) f.end(); this.fall.length = 0; this.dirty.clear(); this.check.clear(); this.on.fill(0); this.im.instanceMatrix.array.fill(0); this.im.instanceMatrix.needsUpdate = true; this.attract.length = 0; }
+  reset() { this.q.length = this.gas.length = 0; for (const f of this.fall) f.end(); this.fall.length = this.born.length = 0; this.dirty.clear(); this.check.clear(); this.on.fill(0); this.im.instanceMatrix.array.fill(0); this.im.instanceMatrix.needsUpdate = true; this.attract.length = 0; }
   cost(y) { this.score.yen += y; this.gain += y; this.gainT = 1.8; }
   kick(x, z, r) { const { dp, dv, ds, on, dw } = this; for (let i = 0; i < ND; i++) { const a = i * 3; if (on[i] || !ds[a] || !this.im.instanceMatrix.array[i * 16 + 15]) continue; const X = dp[a] - x, Z = dp[a + 2] - z, d = Math.hypot(X, Z); if (d > r) continue; const s = (1 - d / r) * 9; on[i] = 1; dv[a] = X / (d + 1) * s; dv[a + 1] = s * (.6 + Math.random()); dv[a + 2] = Z / (d + 1) * s; dw[i] = (Math.random() - .5) * 8; } }
+  ray(o, d, max) { let T = max; for (const f of this.fall) if (f.n) T = f.ray(o, d, T); return T < max ? { t: T } : null; } // 落下中のかたまりへの当たり
+  pos(B, c, k, f) { const y = B.base + (k + .5) * B.lh; return f ? f.world(c.cx, y, c.cz, this.at) : this.at.set(B.ox + c.cx, y, B.oz + c.cz); }
   slice(o, d0, d1, len) { // レーザー：前フレームとの間を隙間なく面で切る
-    const n = new THREE.Vector3().crossVectors(d0, d1), ang = n.length(), N = ang > 2e-4 ? n.divideScalar(ang) : null, mid = d0.clone().add(d1).normalize(), s = this.w.k / 65536;
+    const n = new THREE.Vector3().crossVectors(d0, d1), ang = n.length(), N = ang > 2e-4 ? n.divideScalar(ang) : null, mid = d0.clone().add(d1).normalize(), s = this.w.k / 65536; if (this.fall.length) this.q.push({ at: this.time, f: 1, cut: { o: o.clone(), d0, d1, N, len } });
     for (const c of this.w.cells.values()) {
       if (!c.n) continue; const px = c.ox + s / 2 - o.x, pz = c.oz + s / 2 - o.z, cr = s * .71 + c.maxR, dh = Math.hypot(mid.x, mid.z) || 1e-6, a = (px * mid.x + pz * mid.z) / dh; if (a < -cr || a > len + cr || Math.abs(px * mid.z - pz * mid.x) / dh > cr + Math.max(0, a) * ang) continue; const m = c.meta;
       for (let i = 0; i < c.n; i++) {
@@ -193,15 +227,15 @@ export class Destruction {
   get(c, i) { let B = c.broken[i]; if (!B) { B = new Broken(this.w, c, i); c.broken[i] = B; this.w.broken.set(B.key, B); B.remesh(); if (c.mesh) this.w.hide(c, i); } B.used = this.time; return B; }
   blast(p, r, o = {}) { // 半径 r の爆発。距離に応じて波のように伝わる
     const L = this.w.near(p.x, p.z, r * 1.15 + 2); for (const [c, i] of L) { const m = c.meta, a = i * 16; if (p.y - r * 1.15 > m[a + 3] || p.y + r * 1.15 < m[a + 2]) continue; const d = Math.hypot(m[a + 4] + c.ox - p.x, m[a + 5] + c.oz - p.z) - m[a + 6]; this.q.push({ c, i, x: p.x, y: p.y, z: p.z, r, at: this.time + Math.max(0, d) / 260, k: o.kick ?? 1 }); }
-    this.onBlast(p, r, o); if (r > 2.5) this.w.fellTrees(p.x, p.z, r * .9, (x, y, z) => { if (y < p.y - r || y > p.y + r) return; this.score.trees++; this.cost(3e5); const a = Math.atan2(z - p.z, x - p.x), s = 12 + Math.random() * 14; for (let j = 0; j < 2; j++) this.chunk(x, y + 2 + j * 2, z, Math.cos(a) * s, 8 + Math.random() * 10, Math.sin(a) * s, 1.1, j ? [70, 104, 48] : [96, 74, 52]); });
+    if (this.fall.length) this.q.push({ at: this.time, f: 1, p: p.clone(), r, k: o.kick ?? 1 }); this.onBlast(p, r, o); if (r > 2.5) this.w.fellTrees(p.x, p.z, r * .9, (x, y, z) => { if (y < p.y - r || y > p.y + r) return; this.score.trees++; this.cost(3e5); const a = Math.atan2(z - p.z, x - p.x), s = 12 + Math.random() * 14; for (let j = 0; j < 2; j++) this.chunk(x, y + 2 + j * 2, z, Math.cos(a) * s, 8 + Math.random() * 10, Math.sin(a) * s, 1.1, j ? [70, 104, 48] : [96, 74, 52]); });
   }
-  debris(B, gone, x, y, z, kick) {
+  debris(B, gone, x, y, z, kick, f) {
     const nl = B.nl, n = gone.length / 2, lim = Math.min(n, 46), st = n / lim; let vol = 0; for (let i = 0; i < gone.length; i += 2) vol += gone[i].A * B.lh; this.score.cells += n; this.cost(vol * PRICE[B.style]);
-    for (let q = 0; q < lim; q++) { const i = Math.floor(q * st) * 2, c = gone[i], k = gone[i + 1], cx = B.ox + c.cx, cy = B.base + (k + .5) * B.lh, cz = B.oz + c.cz; let dx = cx - x, dy = cy - y, dz = cz - z; const l = Math.hypot(dx, dy, dz) || 1, pc = n < 12 ? 3 : 1; for (let j = 0; j < pc; j++) { const s = kick * (7 + Math.random() * 20), J = () => (Math.random() - .5) * 9; this.chunk(cx + J() * .15 * B.S * .5, cy + J() * .1 * B.lh * .4, cz + J() * .15 * B.S * .5, dx / l * s + J(), dy / l * s + 4 + Math.random() * 9 * kick, dz / l * s + J(), Math.min(4.2, B.S * (.25 + Math.random() * .3)), Math.random() < .5 ? B.C : [122, 116, 108]); } }
-    const pf = Math.min(9, 2 + n / 12); for (let q = 0; q < pf; q++) { const i = Math.floor(Math.random() * n) * 2, c = gone[i]; this.fx.dust(B.ox + c.cx, B.base + (gone[i + 1] + .5) * B.lh, B.oz + c.cz, B.S * 1.3 + 2, B.C); }
+    for (let q = 0; q < lim; q++) { const i = Math.floor(q * st) * 2, c = gone[i], k = gone[i + 1], { x: cx, y: cy, z: cz } = this.pos(B, c, k, f); let dx = cx - x, dy = cy - y, dz = cz - z; const l = Math.hypot(dx, dy, dz) || 1, pc = n < 12 ? 3 : 1; for (let j = 0; j < pc; j++) { const s = kick * (7 + Math.random() * 20), J = () => (Math.random() - .5) * 9; this.chunk(cx + J() * .15 * B.S * .5, cy + J() * .1 * B.lh * .4, cz + J() * .15 * B.S * .5, dx / l * s + J(), dy / l * s + 4 + Math.random() * 9 * kick, dz / l * s + J(), Math.min(4.2, B.S * (.25 + Math.random() * .3)), Math.random() < .5 ? B.C : [122, 116, 108]); } }
+    const pf = Math.min(9, 2 + n / 12); for (let q = 0; q < pf; q++) { const i = Math.floor(Math.random() * n) * 2, p = this.pos(B, gone[i], gone[i + 1], f); this.fx.dust(p.x, p.y, p.z, B.S * 1.3 + 2, B.C); }
     this.tally(B);
   }
-  cutFx(B, out) { let vol = 0; const n = out.length / 2; for (let i = 0; i < out.length; i += 2) vol += out[i].A * B.lh; this.score.cells += n; this.cost(vol * PRICE[B.style]); for (let j = 0; j < Math.min(5, n); j++) { const i = Math.floor(Math.random() * n) * 2, c = out[i], x = B.ox + c.cx, y = B.base + (out[i + 1] + .5) * B.lh, z = B.oz + c.cz, r = () => (Math.random() - .5) * 9; this.chunk(x, y, z, r(), 2 + Math.random() * 4, r(), Math.min(1.6, B.S * .22), [255, 150, 70]); this.fx.puff(x, y, z, r() * .3, 1, r() * .3, B.S * .5, 1, .45, 9, 3.2, 1.2, .8, 1); if (j < 2) this.fx.puff(x, y, z, r() * .3, 3, r() * .3, B.S * .4, 1.6, 1.8, .2, .19, .18, .4); } this.tally(B); }
+  cutFx(B, out, f) { let vol = 0; const n = out.length / 2; for (let i = 0; i < out.length; i += 2) vol += out[i].A * B.lh; this.score.cells += n; this.cost(vol * PRICE[B.style]); for (let j = 0; j < Math.min(5, n); j++) { const i = Math.floor(Math.random() * n) * 2, { x, y, z } = this.pos(B, out[i], out[i + 1], f), r = () => (Math.random() - .5) * 9; this.chunk(x, y, z, r(), 2 + Math.random() * 4, r(), Math.min(1.6, B.S * .22), [255, 150, 70]); this.fx.puff(x, y, z, r() * .3, 1, r() * .3, B.S * .5, 1, .45, 9, 3.2, 1.2, .8, 1); if (j < 2) this.fx.puff(x, y, z, r() * .3, 3, r() * .3, B.S * .4, 1.6, 1.8, .2, .19, .18, .4); } this.tally(B); }
   above(B) { // 上に載っている別棟（塔の上層など）も、下を失えば落ちる
     if (B.style === 4) return; const X = B.ox + B.cx, Z = B.oz + B.cz;
     for (const [c, i] of this.w.near(X, Z, B.rad)) {
@@ -213,14 +247,15 @@ export class Destruction {
   tally(B) { if (!B.counted && B.left < B.total * .35) { B.counted = true; if (B.style !== 4 && this.onBreak(B) !== false) this.score.blds++; } }
   crushed(B, gone, f) {
     let y = 1e9, vol = 0; for (let i = 0; i < gone.length; i += 2) { y = Math.min(y, B.base + gone[i + 1] * B.lh); vol += gone[i].A * B.lh; } y = Math.max(B.gy, y - f.drop); const n = gone.length / 2; this.score.cells += n; this.cost(vol * PRICE[B.style]);
-    const lim = Math.min(26, n * 2); for (let q = 0; q < lim; q++) { const c = gone[Math.floor(Math.random() * n) * 2], a = Math.atan2(c.cz - B.cz, c.cx - B.cx) + (Math.random() - .5) * 1.4, s = 5 + Math.random() * Math.min(24, 8 + B.rad * .4); this.chunk(B.ox + c.cx, y + Math.random() * B.lh, B.oz + c.cz, Math.cos(a) * s, 3 + Math.random() * 9, Math.sin(a) * s, Math.min(4, B.S * (.25 + Math.random() * .35)), Math.random() < .5 ? B.C : [126, 120, 112]); }
-    const pf = Math.min(12, 2 + n / 8); for (let q = 0; q < pf; q++) { const c = gone[Math.floor(Math.random() * n) * 2], a = Math.atan2(c.cz - B.cz, c.cx - B.cx), s = 5 + Math.random() * 14 + Math.min(10, B.rad * .2); this.fx.dust(B.ox + c.cx, y + 2, B.oz + c.cz, Math.min(26, B.S * 1.7 + 3 + B.rad * .12), B.C, Math.cos(a) * s, 1 + Math.random() * 4, Math.sin(a) * s); }
+    const lim = Math.min(26, n * 2); for (let q = 0; q < lim; q++) { const c = gone[Math.floor(Math.random() * n) * 2], a = Math.atan2(c.cz - B.cz, c.cx - B.cx) + (Math.random() - .5) * 1.4, s = 5 + Math.random() * Math.min(24, 8 + B.rad * .4); this.chunk(B.ox + c.cx + f.sx, y + Math.random() * B.lh, B.oz + c.cz + f.sz, Math.cos(a) * s, 3 + Math.random() * 9, Math.sin(a) * s, Math.min(4, B.S * (.25 + Math.random() * .35)), Math.random() < .5 ? B.C : [126, 120, 112]); }
+    const pf = Math.min(12, 2 + n / 8); for (let q = 0; q < pf; q++) { const c = gone[Math.floor(Math.random() * n) * 2], a = Math.atan2(c.cz - B.cz, c.cx - B.cx), s = 5 + Math.random() * 14 + Math.min(10, B.rad * .2); this.fx.dust(B.ox + c.cx + f.sx, y + 2, B.oz + c.cz + f.sz, Math.min(26, B.S * 1.7 + 3 + B.rad * .12), B.C, Math.cos(a) * s, 1 + Math.random() * 4, Math.sin(a) * s); }
     const d = Math.hypot(B.ox + B.cx - this.w.eye.x, B.oz + B.cz - this.w.eye.z); this.shake = Math.max(this.shake, Math.min(1, vol / 2500) * 60 / (60 + d)); this.audio.crush(Math.min(1, vol / 3000), d); if (y < B.gy + 12) this.onCrush(B.ox + B.cx, B.gy, B.oz + B.cz, B.rad, vol); this.tally(B); if (!B.dent && (B.style < 4 || B.style > 5) && B.left < B.total * .15) { B.dent = 1; this.onDent(B.ox + B.cx, B.oz + B.cz, B.rad); }
   }
   step(dt) {
     this.time += dt; const t0 = performance.now(); let n = 0;
     if (this.q.length) { this.q.sort((a, b) => a.at - b.at); while (this.q.length && this.q[0].at <= this.time && performance.now() - t0 < 6) {
-      const q = this.q.shift(); let { c, i } = q; if (c.dead) { const k = this.w.bkey(c, i), b = this.w.broken.get(k); if (!b) continue; c = null; q.B = b; }
+      const q = this.q.shift(); let { c, i } = q;
+      if (q.f) { for (const f of this.fall) { if (!f.n) continue; const out = []; if (q.cut) { if (f.slice(q.cut, out)) this.cutFx(f.B, out, f); } else if (f.hit(q.p, q.r, q.k, out)) this.debris(f.B, out, q.p.x, q.p.y, q.p.z, q.k, f); } continue; } if (c.dead) { const k = this.w.bkey(c, i), b = this.w.broken.get(k); if (!b) continue; c = null; q.B = b; }
       if (q.cut) { const B = q.B || this.get(c, i), u = q.cut, out = []; if (B.left && B.slice({ x: u.o.x - B.ox, y: u.o.y, z: u.o.z - B.oz }, u.d0, u.d1, u.N, u.len, out)) { this.dirty.add(B); this.check.add(B); this.cutFx(B, out); } continue; }
       if (c && !c.broken[i] && !this.touches(c, i, q)) continue; const B = q.B || this.get(c, i); if (!B.left) continue; const out = []; if (!B.hit(q.x - B.ox, q.y, q.z - B.oz, q.r, out)) continue; this.dirty.add(B); this.check.add(B); this.debris(B, out, q.x, q.y, q.z, q.k);
       if (!B.gas && B.style < 4 && !B.sk && this.gas.length < 3) { B.gas = 1; if (Math.random() < .035) { const j = Math.floor(Math.random() * out.length / 2) * 2, c = out[j]; this.gas.push({ t: .5 + Math.random() * 1.4, B, x: B.ox + c.cx, y: B.base + (out[j + 1] + .5) * B.lh, z: B.oz + c.cz, r: Math.min(26, 9 + B.S * 1.3) }); } } // まれに屋内で誘爆
@@ -228,6 +263,7 @@ export class Destruction {
     this.gas = this.gas.filter(g => { if ((g.t -= dt) > 0) return true; this.onGas(g, g.r); return false; });
     for (const B of this.check) { if (performance.now() - t0 > 8 && n) break; n++; this.check.delete(B); this.above(B); if (!B.left) continue; for (const L of B.unsupported()) { if (L.length < 4) { const g = []; for (const q of L) { B.alive[q] = 0; g.push(B.list[q / B.nl | 0], q % B.nl); } B.left -= L.length; B.dirty = true; this.debris(B, g, B.ox + B.cx, B.y1 + 20, B.oz + B.cz, .25); } else { this.fall.push(new Falling(B, L)); if (L.length > 60) this.audio.groan(Math.hypot(B.ox + B.cx - this.w.eye.x, B.oz + B.cz - this.w.eye.z)); } this.dirty.add(B); } }
     this.fall = this.fall.filter(f => { if (f.step(Math.min(dt, .05), this)) { if (f.B.dirty) this.dirty.add(f.B); return true; } f.end(); this.dirty.add(f.B); this.check.add(f.B); return false; });
+    let fn = 0; if (this.fall.length) { const T = performance.now(); for (const f of this.fall.filter(f => f.dirty && T - f.at > Math.max(50, f.ms * 8)).sort((a, b) => a.at - b.at)) { if (fn && performance.now() - t0 > 7) break; fn++; f.split(this); if (f.n > 0) f.build(); } if (this.born.length) { this.fall.push(...this.born); this.born.length = 0; } } // 作り直しは 1 フレームの持ち時間内だけ
     for (const B of this.dirty) { if (performance.now() - t0 > 13) break; this.dirty.delete(B); if (B.dirty) B.remesh(); }
     if (this.w.broken.size > 700) { let o = null; for (const b of this.w.broken.values()) if (b.mesh && !this.fall.some(f => f.B === b) && (!o || b.used < o.used)) o = b; if (o && o.used < this.time - 20) { o.alive.fill(0); o.left = 0; o.dispose(); } }
     this.stepDebris(dt);

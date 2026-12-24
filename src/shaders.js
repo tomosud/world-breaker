@@ -62,15 +62,36 @@ export const buildingMat = patch(new THREE.MeshLambertMaterial(), {
       else { base*=.80+.3*n; if(sty>8.5){ vec2 b=vec2(vU.x/5.2,(vU.y-1.6)/7.), f=fract(b), w=fwidth(b)*.7+.01; float hw=.13, ar=bx(f.x,.5-hw,.5+hw,w.x)*bx(f.y,.12,.66,w.y), rd=1.-smoothstep(hw,hw+w.x*1.5,length(vec2(f.x-.5,max(0.,(f.y-.6))*1.35))); float o=max(ar,rd*step(.6,f.y))*step(0.,b.y); o=mix(o,.18,1.-fa); base=mix(base,vec3(.03,.035,.045),o*.9); emi+=o*vec3(1.,.66,.34)*uNight*.38*(.35+.65*h12(vec2(floor(vU.x/21.),seed*13.))); } emi+=base*vec3(1.,.66,.36)*uNight*.16*smoothstep(26.,0.,vU.y); }
     }
     if(sty<3.5){
-      float fh=sty>1.5&&sty<2.5?3.9:3.3, bw=sty<.5?mix(2.3,3.6,seed):sty<1.5?mix(3.,6.,seed):sty<2.5?1.7:6.;
+      float fh=sty>1.5&&sty<2.5?3.9:3.3, bw=sty<.5?mix(2.3,3.6,seed):sty<1.5?mix(3.,6.,seed):sty<2.5?1.7:6., fc=sty<1.5?floor(vI.w+.5):0.;
+      if(fc>9.5){ bw=fc<10.5?mix(2.8,3.8,seed):fc<11.5?mix(3.2,4.4,seed):mix(2.4,3.2,seed); } else if(fc>.5&&fc<8.5){ bw=fc<3.5?mix(2.2,2.8,seed):fc<4.5?mix(3.2,5.,seed):fc<6.5?mix(2.8,3.6,seed):fc<7.5?3.1:mix(2.8,4.2,seed); if(fc>6.5&&fc<7.5) fh=2.9; }
       vec2 p=vec2(vU.x/bw,vU.y/fh), id=floor(p), f=fract(p), fw=max(fwidth(p),1e-4);
       vec4 q=sty<.5?vec4(.2,.8,.28,.8):sty<1.5?vec4(.04,.96,.3,.84):sty<2.5?vec4(.035,.965,.05,.95):vec4(.12,.88,.55,.82);
-      if(id.y<.5&&sty<2.5) q=vec4(.06,.94,.08,.86);
+      if(fc>.5&&fc<8.5) q=fc<1.5?vec4(.33,.67,.18,.82):fc<2.5?vec4(.31,.69,.34,.76):fc<3.5?vec4(.3,.7,.24,.76):fc<4.5?vec4(.1,.9,.06,.8):fc<5.5?vec4(.38,.62,.36,.72):fc<6.5?vec4(.3,.7,.32,.78):fc<7.5?vec4(.2,.8,.32,.78):vec4(.12,.88,.24,.8);
+      if(fc>9.5) q=fc<10.5?vec4(.28,.72,.34,.76):fc<11.5?vec4(.41,.59,.42,.68):vec4(.33,.67,.24,.78);
+      if(id.y<.5&&sty<2.5&&(fc<1.5||fc>7.5||(fc>3.5&&fc<4.5))) q=vec4(.06,.94,.08,.86);
       float fade=smoothstep(.22,.75,max(fw.x,fw.y));
       float w=bx(f.x,q.x,q.y,fw.x*.6)*bx(f.y,q.z,q.w,fw.y*.6); w=mix(w,(q.y-q.x)*(q.w-q.z),fade); w*=step(0.,vU.y);
       float r1=h12(id+seed*91.7), r2=h12(id.yx+seed*37.1);
       float dirt=vn(vec2(vU.x*.35,vU.y*.09)+seed*50.); base*=.86+.2*dirt; 
       base*=1.-.16*(1.-fade)*bx(f.y,0.,.06,fw.y);
+      vec3 sgE=vec3(0.);
+      if(fc>.5){ // 地域ごとの外壁
+        float nr=1.-fade, hs=h12(vec2(seed*77.,3.)), up=step(.5,id.y);
+        if(fc<1.5){ float sh=(bx(f.x,.17,.315,fw.x)+bx(f.x,.685,.83,fw.x))*bx(f.y,.18,.82,fw.y)*step(.3,hs)*up; vec3 sc=hs<.5?vec3(.05,.14,.08):hs<.7?vec3(.07,.13,.2):hs<.85?vec3(.2,.09,.05):vec3(.5,.5,.46); base=mix(base,sc,sh*nr*.9); base*=1.+.18*nr*bx(f.y,.0,.07,fw.y); }
+        else if(fc<2.5){ float dg=step(.55,r1)*(1.-smoothstep(.05,.05+fw.x*1.5,abs(f.x-(r2>.5?f.y:1.-f.y)))), bm=max(max(1.-bx(f.x,.055,.945,fw.x),1.-bx(f.y,.06,.94,fw.y)),dg); base=mix(base,vec3(.055,.03,.02),bm*mix(.92,.0,fade)*up); base*=1.-.12*fade; }
+        else if(fc<3.5){ vec2 b=vec2(vU.x/.5,vU.y/.17); b.x+=.5*mod(floor(b.y),2.); float bf=1.-smoothstep(.25,.8,max(fwidth(b.x),fwidth(b.y))); vec2 g=fract(b); base*=mix(1.,(.82+.36*h12(floor(b)))*(.7+.3*step(.1,g.x)*step(.14,g.y)),bf); float li=bx(f.x,.25,.75,fw.x)*(bx(f.y,.76,.84,fw.y)+bx(f.y,.18,.24,fw.y)); base=mix(base,vec3(.62,.59,.52),li*nr*.85); }
+        else if(fc<4.5||(fc>7.5&&fc<8.5)){ float rl=bx(f.y,.0,.30,fw.y)*up, sd=step(.45,hs); w*=1.-rl*mix(.45,1.,sd); base=mix(base,mix(base*.55,base*1.12,sd),rl*nr); base*=1.-.45*nr*bx(f.y,.30,.36,fw.y)*up; float ac=step(.62,r1)*bx(f.x,.66,.86,fw.x)*bx(f.y,.34,.5,fw.y)*up*nr; base=mix(base,vec3(.6,.61,.6),ac); w*=1.-ac; }
+        else if(fc<5.5){ float lat=step(.5,fract(vU.x*7.))*.5+step(.5,fract(vU.y*7.))*.5; base*=.9+.2*vn(vU*1.3); base=mix(base,vec3(.12,.07,.04),bx(f.x,.35,.65,fw.x)*bx(f.y,.32,.76,fw.y)*nr*(.5+.5*lat)); w*=mix(1.,.55,nr); base*=1.+.12*bx(f.y,.92,1.,fw.y)*nr; }
+        else if(fc<6.5){ float bd=fract(vU.y/.24), bf=1.-smoothstep(.2,.7,fwidth(vU.y/.24)); base*=mix(1.,.86+.2*bd,bf); float tr=bx(f.x,.265,.735,fw.x)*bx(f.y,.27,.83,fw.y); base=mix(base,vec3(.74,.73,.69),tr*nr*.9); }
+        else if(fc<7.5){ float jn=max(1.-bx(f.x,.018,.982,fw.x),1.-bx(f.y,.022,.978,fw.y)); base*=1.-.4*jn*nr; float lg=step(.62,h12(vec2(id.x,seed*19.))); base=mix(base,base*mix(vec3(.62,.72,.78),vec3(.85,.66,.55),step(.5,hs)),lg*bx(f.y,.03,.34,fw.y)); }
+        else if(fc<9.5){ base*=mix(.72,1.12,bx(f.x,.0,.2,fw.x)+bx(f.x,.8,1.,fw.x)); }
+        else if(fc<10.5){ float cf=1.-smoothstep(.2,.7,fwidth(vU.x/.22)); base*=mix(1.,.8+.4*abs(fract(vU.x/.22)*2.-1.),cf); float sh=step(.94,fract(vU.y/2.4)); base*=1.-.3*sh*nr; float ru=smoothstep(.55,.85,vn(vec2(vU.x*.8,vU.y*.35)+seed*60.)); base=mix(base,vec3(.22,.09,.04),ru*.45); } // 波板と錆
+        else if(fc<11.5){ base*=.82+.36*vn(vU*vec2(.7,1.9)+seed*30.); float bm=step(length(vec2((fract(vU.x/1.1)-.5)*1.1,(f.y-.93)*fh)),.11)*up*nr; base=mix(base,vec3(.09,.05,.03),bm); base*=1.+.14*nr*bx(f.y,.0,.03,fw.y); } // 土壁と突き出た梁
+        else { vec2 b=vec2(vU.x/.95,vU.y/.42); b.x+=.5*mod(floor(b.y),2.)+.2*h12(vec2(floor(b.y),seed)); float bf=1.-smoothstep(.25,.8,max(fwidth(b.x),fwidth(b.y))); vec2 g=fract(b); base*=mix(1.,(.72+.5*h12(floor(b)+seed*9.))*(.62+.38*step(.05,g.x)*step(.09,g.y)),bf); float li=bx(f.x,.27,.73,fw.x)*bx(f.y,.18,.84,fw.y); base=mix(base,base*1.35+.05,li*nr*.7); } // 石積みと窓枠
+        if(fc>7.5&&fc<8.5&&id.y<4.5){ // 看板
+          float cs=h12(vec2(id.x+3.,seed*53.)), vt=step(.62,cs)*bx(f.x,.03,.2,fw.x)*step(1.,id.y)*step(id.y,2.+floor(cs*3.)), hz=step(id.y,.5)*bx(f.y,.8,.99,fw.y)*step(.25,cs), sg=max(vt,hz), hu=h12(vec2(id.x,seed*29.)); vec3 sc=.5+.5*cos(6.283*(hu+vec3(0.,.33,.67))); sc=mix(sc*sc,vec3(.85),step(.72,hu)*.8); float gl=step(.35,vn(vec2(vU.x*4.,vU.y*3.2)+cs*30.)); sc*=mix(.35,1.,gl); base=mix(base,sc*.75,sg*.95); w*=1.-sg; sgE=sg*sc*uNight*.55; }
+      }
+      emi+=sgE;
       vec3 gn=normalize(N+(vec3(r1,r2,h12(id+3.))-.5)*.035*(1.-fade)); vec3 R=reflect(-V,gn); R.y=abs(R.y);
       float fr=.16+.84*pow(1.-max(dot(V,gn),0.),4.); if(sty>1.5&&sty<2.5) fr=max(fr,.38);
       vec3 rc=skyCol(R); float city=smoothstep(.12,.0,R.y)*.55; rc=mix(rc,rc*.35,city);

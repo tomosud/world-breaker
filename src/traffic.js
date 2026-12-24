@@ -21,8 +21,10 @@ const lamps = (w, y, l) => [[-w, y, l, .36, .17, .06, L, 1], [w, y, l, .36, .17,
 const CARS = [
   { n: 200, l: 4.4, g: build([[0, .6, 0, 1.76, .56, 4.3, W, 0, .04], [0, 1.09, -.2, 1.56, .5, 2.5, G, 3, .24], [0, 1.35, -.2, 1.2, .05, 1.75, W], ...wheels(.8, 1.35, .32), ...lamps(.62, .68, 2.14)]) },
   { n: 36, l: 6.4, g: build([[0, 1.65, -.75, 2.1, 2.2, 4.4, [.86, .86, .84]], [0, 1.2, 2.2, 2, 1.5, 1.5, W, 0, .1], [0, 1.55, 2.5, 1.86, .6, 1.02, G, 3, .1], ...wheels(.92, 1.95, .42), ...lamps(.75, .75, 2.98)]) },
-  { n: 16, l: 11, g: build([[0, 1.7, 0, 2.45, 2.7, 10.8, W], [0, 2.05, 0, 2.5, .95, 10.2, G, 3], [0, 2, 5.38, 2.2, 1.3, .1, G, 3], ...wheels(1.1, 3.4, .5), ...lamps(.95, .75, 5.42)]) }
+  { n: 16, l: 11, g: build([[0, 1.7, 0, 2.45, 2.7, 10.8, W], [0, 2.05, 0, 2.5, .95, 10.2, G, 3], [0, 2, 5.38, 2.2, 1.3, .1, G, 3], ...wheels(1.1, 3.4, .5), ...lamps(.95, .75, 5.42)]) },
+  { n: 5, l: 10.6, g: build([[0, 1.55, 4.1, 2.3, 2.3, 1.9, W, 0, .06], [0, 2.05, 4.75, 2.1, .8, .72, G, 3, .1], [0, .75, -.6, 1.1, .35, 9, T], [0, 1.95, -1.05, 2.42, .3, 7.5, [.62, .05, .03]], [1.06, 2, -5, .5, .5, .06, [.95, .55, .02], 7], [0, 1.1, -5, 1.6, .5, .08, [.9, .75, .05]], [0, 3.2, -1, .7, .2, 5, [.4, .42, .44]], ...wheels(1.05, 3.4, .5), ...wheels(1.05, 2.2, .5).slice(2), ...lamps(.9, .8, 5.08)], [[new THREE.CylinderGeometry(1.2, 1.2, 7.6, 16).rotateX(Math.PI / 2).translate(0, 2, -1.05), [.8, .82, .85], 3]]) } // タンクローリー：当たると大爆発
 ];
+const CN = CARS.length;
 // 街角の爆発物：0=赤いドラム缶の山、1=ガスタンク
 const RC = [.62, .05, .03], drum = (x, y, z) => [[x, y + .45, z, .56, .9, .4, RC], [x, y + .45, z, .4, .9, .56, RC], [x, y + .5, z, .6, .1, .6, [.85, .7, .1]], [x, y + .91, z, .44, .03, .44, T]];
 const PROP = [
@@ -50,7 +52,7 @@ export class Traffic {
     this.w = w; this.fx = fx; this.audio = audio; this.pool = pool; this.tiles = new Map(); this.cars = []; this.men = []; this.t = 0; this.stat = { cars: 0, near: 0, crowd: 0 }; this.boomQ = [];
     this.im = CARS.map(c => { const m = new THREE.InstancedMesh(c.g, carMat, c.n); m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(c.n * 3), 3); return m; });
     const g = manGeo; this.iA = new THREE.InstancedBufferAttribute(new Float32Array(NP * 4), 4); this.iS = new THREE.InstancedBufferAttribute(new Float32Array(NP * 3), 3); this.iC = new THREE.InstancedBufferAttribute(new Float32Array(NP * 3), 3); g.setAttribute('iA', this.iA); g.setAttribute('iS', this.iS); g.setAttribute('iC', this.iC); this.im.push(new THREE.InstancedMesh(g, manMat, NP));
-    this.im.push(...PROP.map(p => { const m = new THREE.InstancedMesh(p.g, carMat, p.n); return m; })); this.props = []; this.gone = new Set(); this.boom = () => { }; this.cost = () => { };
+    this.im.push(...PROP.map(p => { const m = new THREE.InstancedMesh(p.g, carMat, p.n); return m; })); this.props = []; this.gone = new Set(); this.boom = this.mega = () => { }; this.cost = () => { };
     for (const m of this.im) { m.instanceMatrix.array.fill(0); m.frustumCulled = false; m.castShadow = m.receiveShadow = true; m.count = 0; w.scene.add(m); }
     this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.q2 = new THREE.Quaternion(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'); this.a = new THREE.Vector3(); this.b = new THREE.Vector3(1, 1, 1);
   }
@@ -84,8 +86,8 @@ export class Traffic {
   spawn(P, first) {
     const D = this.road, o = {}; if (!D) return; const alt = P.y - this.w.heightAt(P.x, P.z), nc = Math.min(150, D.lc / 85), nk = this.cars.filter(c => c.park).length, np = alt > 260 ? 0 : Math.min(NP, D.lp / 26);
     for (let i = 0; i < (first ? 60 : 5) && this.cars.length - nk < nc; i++) {
-      const l = this.pickRoad(D.C, D.lc), s = R() * l.len; this.at(l, s, o); const d = Math.hypot(o.x - P.x, o.z - P.z); if (d > 420 || (d < 90 && !first) || d < 12) continue; const v = R(), ty = l.c > 5 ? 0 : v < .77 ? 0 : v < .93 ? 1 : 2; if (this.cars.filter(c => c.ty === ty).length >= CARS[ty].n || this.cars.some(c => c.l === l && Math.abs(c.s - s) < 14)) continue;
-      const dir = l.ow === 1 ? 1 : l.ow === -1 ? -1 : R() < .5 ? 1 : -1; this.cars.push({ l, s, dir, ty, lane: l.ow ? (R() < .5 ? -.24 : .24) * (l.w > 8) : .25, v: 0, vm: [25, 19, 15, 13, 11, 8, 4][l.c] * (.8 + R() * .35), c: ty === 2 ? BUS[R() * 4 | 0] : PAL[R() * PAL.length | 0], st: 0, pn: 0, x: o.x, y: 0, z: o.z, yaw: null, pt: 0, chk: R() });
+      const l = this.pickRoad(D.C, D.lc), s = R() * l.len; this.at(l, s, o); const d = Math.hypot(o.x - P.x, o.z - P.z); if (d > 420 || (d < 90 && !first) || d < 12) continue; const v = R(), ty = l.c > 5 ? 0 : v < .75 ? 0 : v < .91 ? 1 : v < .97 ? 2 : 3; if (this.cars.filter(c => c.ty === ty).length >= CARS[ty].n || this.cars.some(c => c.l === l && Math.abs(c.s - s) < 14)) continue;
+      const dir = l.ow === 1 ? 1 : l.ow === -1 ? -1 : R() < .5 ? 1 : -1; this.cars.push({ l, s, dir, ty, lane: l.ow ? (R() < .5 ? -.24 : .24) * (l.w > 8) : .25, v: 0, vm: [25, 19, 15, 13, 11, 8, 4][l.c] * (.8 + R() * .35), c: ty === 3 ? [.85, .86, .88] : ty === 2 ? BUS[R() * 4 | 0] : PAL[R() * PAL.length | 0], st: 0, pn: 0, x: o.x, y: 0, z: o.z, yaw: null, pt: 0, chk: R() });
     }
     for (let i = 0, k = nk; i < (first ? 90 : 2) && k < Math.min(60, D.lc / 200) && alt < 260; i++) { // 路上駐車
       const l = this.pickRoad(D.C, D.lc), s = R() * l.len; if (l.c < 3 || l.p[2] > -9000) continue; this.at(l, s, o); const sd = R() < .5 ? 1 : -1, of = sd * (l.w / 2 + .7), x = o.x - o.dz * of, z = o.z + o.dx * of, d = Math.hypot(x - P.x, z - P.z); if (d > 230 || d < (first ? 7 : 80) || this.cars.some(c => Math.hypot(c.x - x, c.z - z) < 5.5) || [-2, 0, 2].some(q => this.w.solidAt(x + o.dx * q - o.dz * sd, this.w.heightAt(x, z) + 1, z + o.dz * q + o.dx * sd))) continue; k++;
@@ -105,11 +107,12 @@ export class Traffic {
   crush(x, y, z, rad, vol) { if (vol < 60) return; const r = rad + 3; this.blast({ x, y: y + 1, z }, Math.min(60, r)); }
   scream(p, n) { const e = this.w.eye; let best = [], k = Math.min(6, 1 + n / 5); for (const m of this.men) if (m.st) { const d = Math.hypot(m.x - e.x, m.y - e.y, m.z - e.z); if (d < 260) best.push([d, m]); } best.sort((a, b) => a[0] - b[0]); for (let i = 0; i < k && i < best.length; i++) { const [d, m] = best[Math.floor(R() * Math.min(best.length, k * 3))]; this.audio.scream(d, this.pan(m), i * .09 + R() * .25); } }
   pan(m) { const e = this.w.eye, f = this.fwd || { x: 0, z: -1 }, dx = m.x - e.x, dz = m.z - e.z, l = Math.hypot(dx, dz) || 1; return Math.max(-1, Math.min(1, (dx * -f.z + dz * f.x) / l)) * .8; }
-  fling(c, dx, dz, d, r) { if (c.st === 1) return; const h = Math.hypot(dx, dz) || 1, s = (6 + R() * 12) * Math.min(1.6, r / 9 + .3) / (c.ty + 1) ** .5; if (!c.paid) { c.paid = 1; this.cost([2.8e6, 7.5e6, 2.6e7][c.ty]); } const hot = c.st !== 2 && r > 4 && R() < .16; /* 誘爆するのはまれ */ c.st = 1; c.vx = dx / h * s; c.vz = dz / h * s; c.vy = (6 + R() * 9) * Math.min(1.5, r / 9 + .3) / (c.ty + 1) ** .5; c.rx = c.pt || 0; c.rz = 0; c.wx = (R() - .5) * 8; c.wz = (R() - .5) * 8; c.t = 0; if (hot && this.boomQ.length < 12) this.boomQ.push({ c, t: .15 + R() * 1.1 }); }
+  fling(c, dx, dz, d, r) { if (c.st === 1) return; const h = Math.hypot(dx, dz) || 1, s = (6 + R() * 12) * Math.min(1.6, r / 9 + .3) / (c.ty + 1) ** .5; if (!c.paid) { c.paid = 1; this.cost([2.8e6, 7.5e6, 2.6e7, 4.5e7][c.ty]); } if (c.ty === 3 && !c.lit) { c.lit = 1; this.boomQ.push({ c, t: .12 + R() * .3 }); } const hot = c.ty !== 3 && c.st !== 2 && r > 4 && R() < .16; /* 誘爆するのはまれ */ c.st = 1; c.vx = dx / h * s; c.vz = dz / h * s; c.vy = (6 + R() * 9) * Math.min(1.5, r / 9 + .3) / (c.ty + 1) ** .5; c.rx = c.pt || 0; c.rz = 0; c.wx = (R() - .5) * 8; c.wz = (R() - .5) * 8; c.t = 0; if (hot && this.boomQ.length < 12) this.boomQ.push({ c, t: .15 + R() * 1.1 }); }
   step(dt, P, pv, cam) {
     this.t += dt; const w = this.w, ps = pv.length(), o = this.o ||= {}; this.fwd = cam; if ((this.lt = (this.lt || 0) - dt) < 0) { this.lt = .7; this.load(P.x, P.z); } if (!this.road || Math.hypot(P.x - this.gx, P.z - this.gz) > 70) { const first = !this.road && !this.cars.length; this.gather(P.x, P.z); if (first) this.spawn(P, true); } this.spawn(P);
     let near = 0, crowd = 0, honk = 0;
     this.cars = this.cars.filter(c => {
+      if (c.dead) return false;
       const d = Math.hypot(c.x - P.x, c.z - P.z); if (d > (c.st ? 600 : 470)) return false; if (d < 160) near++;
       if (c.park && !c.st) { c.y = w.heightAt(c.x, c.z); if (ps > 16 && d < 3 && Math.abs(P.y + .8 - c.y) < 2.6) { this.fling(c, pv.x, pv.z, 0, 6 + ps * .06); this.audio.crush(.4, 5); } }
       else if (c.st === 0) {
@@ -127,7 +130,7 @@ export class Traffic {
     });
     for (const q of this.props) { if (q.t === null) { if (ps > 16 && Math.hypot(q.x - P.x, q.y + 1 - P.y, q.z - P.z) < 3) q.t = 0; continue; } if ((q.t -= dt) <= 0) { q.out = 1; this.gone.add(q.k); } }
     const pop = this.props.filter(q => q.out); if (pop.length) { this.props = this.props.filter(q => !q.out); for (const q of pop) this.boom({ x: q.x, y: q.y + 1.2, z: q.z }, PROP[q.ty].r); }
-    this.boomQ = this.boomQ.filter(b => { if ((b.t -= dt) > 0) return true; const c = b.c; c.c = [.008, .008, .009]; c.fire = 14; const p = { x: c.x, y: c.y + .8, z: c.z }, d = Math.hypot(p.x - w.eye.x, p.y - w.eye.y, p.z - w.eye.z); this.boom(p, 7); if (c.st === 2) { c.st = 1; c.vy = 5 + R() * 4; c.vx = R() * 4 - 2; c.vz = R() * 4 - 2; c.wx = R() * 5 - 2.5; c.wz = R() * 5 - 2.5; c.y += c.up || 0; } return false; });
+    this.boomQ = this.boomQ.filter(b => { if ((b.t -= dt) > 0) return true; const c = b.c; if (c.ty === 3) { c.dead = 1; this.mega({ x: c.x, y: c.y + 1.5, z: c.z }, 38, 'タンクローリー'); return false; } c.c = [.008, .008, .009]; c.fire = 14; const p = { x: c.x, y: c.y + .8, z: c.z }, d = Math.hypot(p.x - w.eye.x, p.y - w.eye.y, p.z - w.eye.z); this.boom(p, 7); if (c.st === 2) { c.st = 1; c.vy = 5 + R() * 4; c.vx = R() * 4 - 2; c.vz = R() * 4 - 2; c.wx = R() * 5 - 2.5; c.wz = R() * 5 - 2.5; c.y += c.up || 0; } return false; });
     this.men = this.men.filter(m => {
       const d = Math.hypot(m.x - P.x, m.z - P.z); if (d > 230) return false; if (d < 70) crowd++;
       if (m.st === 0) { m.s += m.v * dt * m.dir; if (m.s < 0 || m.s > m.l.len) { m.dir *= -1; m.s = Math.max(0, Math.min(m.l.len, m.s)); } this.at(m.l, m.s, o); const x = o.x - o.dz * m.off, z = o.z + o.dx * m.off, e = 1 - Math.exp(-dt * 5); m.x += (x - m.x) * e; m.z += (z - m.z) * e; const ty = Math.atan2(o.dx * m.dir, o.dz * m.dir); let dy = ty - m.yaw; m.yaw += Math.atan2(Math.sin(dy), Math.cos(dy)) * e; m.y = w.heightAt(m.x, m.z); m.ph += dt * m.v * 4.6; if (ps > 40 && d < 25 && Math.abs(P.y - m.y) < 15) { m.st = 1; m.pn = 6; m.dx = (m.x - P.x) / d; m.dz = (m.z - P.z) / d; m.v = 5; } }
@@ -138,11 +141,11 @@ export class Traffic {
     if (honk) this.audio.horn(Math.hypot(honk.x - w.eye.x, honk.z - w.eye.z), this.pan(honk)); this.stat = { cars: this.cars.length, near, crowd }; this.draw();
   }
   draw() {
-    const n = [0, 0, 0], { m4, q, e, a, b } = this; b.set(1, 1, 1);
+    const n = CARS.map(() => 0), { m4, q, e, a, b } = this; b.set(1, 1, 1);
     for (const c of this.cars) { const im = this.im[c.ty], i = n[c.ty]++; e.set(c.st ? c.rx : c.pt, c.yaw || 0, c.st ? c.rz : 0); m4.compose(a.set(c.x, c.y + (c.st === 2 ? c.up || 0 : .02), c.z), q.setFromEuler(e), b).toArray(im.instanceMatrix.array, i * 16); im.instanceColor.array.set(c.c, i * 3); }
-    for (let t = 0; t < 3; t++) { const im = this.im[t]; im.count = n[t]; im.visible = n[t] > 0; im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; }
-    const pn = [0, 0]; for (const p of this.props) { const im = this.im[4 + p.ty]; e.set(0, p.yaw, 0); m4.compose(a.set(p.x, p.y, p.z), q.setFromEuler(e), b).toArray(im.instanceMatrix.array, pn[p.ty]++ * 16); } for (let t = 0; t < 2; t++) { const im = this.im[4 + t]; im.count = pn[t]; im.visible = pn[t] > 0; im.instanceMatrix.needsUpdate = true; }
-    const im = this.im[3], A = this.iA.array; let i = 0; for (const m of this.men) { e.set(m.st === 2 ? m.rx : 0, m.yaw, 0); b.setScalar(m.h); m4.compose(a.set(m.x, m.y, m.z), q.setFromEuler(e), b).toArray(im.instanceMatrix.array, i * 16); A[i * 4] = m.ph; A[i * 4 + 1] = m.st === 1 ? .95 : m.st === 2 ? .5 : .5; A[i * 4 + 2] = m.st === 1 && m.pn > 0 ? 1 : m.st === 2 ? .7 : 0; this.iS.array.set(m.sk, i * 3); this.iC.array.set(m.sh, i * 3); i++; }
+    for (let t = 0; t < CN; t++) { const im = this.im[t]; im.count = n[t]; im.visible = n[t] > 0; im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; }
+    const pn = [0, 0]; for (const p of this.props) { const im = this.im[CN + 1 + p.ty]; e.set(0, p.yaw, 0); m4.compose(a.set(p.x, p.y, p.z), q.setFromEuler(e), b).toArray(im.instanceMatrix.array, pn[p.ty]++ * 16); } for (let t = 0; t < 2; t++) { const im = this.im[CN + 1 + t]; im.count = pn[t]; im.visible = pn[t] > 0; im.instanceMatrix.needsUpdate = true; }
+    const im = this.im[CN], A = this.iA.array; let i = 0; for (const m of this.men) { e.set(m.st === 2 ? m.rx : 0, m.yaw, 0); b.setScalar(m.h); m4.compose(a.set(m.x, m.y, m.z), q.setFromEuler(e), b).toArray(im.instanceMatrix.array, i * 16); A[i * 4] = m.ph; A[i * 4 + 1] = m.st === 1 ? .95 : m.st === 2 ? .5 : .5; A[i * 4 + 2] = m.st === 1 && m.pn > 0 ? 1 : m.st === 2 ? .7 : 0; this.iS.array.set(m.sk, i * 3); this.iC.array.set(m.sh, i * 3); i++; }
     im.count = i; im.visible = i > 0; for (const x of [im.instanceMatrix, this.iA, this.iS, this.iC]) x.needsUpdate = true;
   }
 }

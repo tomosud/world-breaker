@@ -38,6 +38,8 @@ export class Audio { // すべて WebAudio で合成（音声ファイルなし�
   mega(d) { if (!this.c) return; const v = 1.5 / (1 + d / 700), t = Math.min(1.2, d / 700); this.noise(v, 5200, 45, 5.5, t); this.tone(v, 70, 17, 4.5, 'sine', t); this.noise(v * .5, 420, 40, 7, t + .35); }
   groan(d) { if (this.lim('g', .8)) return; const v = .22 / (1 + d / 200); this.tone(v, 74, 38, 1.7, 'sawtooth'); this.noise(v * 2, 300, 60, 2.4); }
   shot() { if (this.lim('s', .04)) return; this.tone(.22, 900, 130, .22, 'triangle'); this.noise(.16, 3400, 500, .16); }
+  jet(d) { if (this.lim('j', 6) || !this.c) return; const v = .55 / (1 + d / 900); this.noise(v, 260, 1100, 3.4, 0, 'bandpass'); this.noise(v * 1.2, 900, 90, 6, 2.6); }
+  drop() { if (this.lim('o', .12)) return; this.tone(.07, 1500, 420, 1.1, 'sine'); }
   whoosh() { if (this.lim('w', .2)) return; this.noise(.6, 240, 1500, .7, 0, 'bandpass'); }
   ui() { if (this.c) this.tone(.06, 720, 960, .08, 'sine'); }
   step(sp, fly, las, rum) { if (!this.c) return; this.watch(); const t = this.c.currentTime; this.wind.g.setTargetAtTime(Math.min(.55, sp / 420) * (fly ? 1 : .4), t, .12); this.wind.f.setTargetAtTime(260 + sp * 2.4, t, .12); this.las.setTargetAtTime(las ? .11 : 0, t, .03); this.rum.g.setTargetAtTime(Math.min(1.1, rum * 1.4), t, .1); }
