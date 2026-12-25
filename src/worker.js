@@ -200,7 +200,7 @@ function lines(c, fs, w, col, dash) {
   if (n) c.stroke(); c.setLineDash([]);
 }
 const roadsBy = (V, zs, xs, ys, k) => {
-  if (V._r) return V._r; const m = {}, S = sitesIn(xs, ys, k, 2 ** zs).filter(q => q[0].br), u = k / 2 ** zs / EXT, off = r => { const i = r.length >> 2 << 1; return S.some(([s, X, Y]) => inSite(s, (r[i] - X) * u, (r[i + 1] - Y) * u)); };
+  if (V._r) return V._r; const m = {}, S = sitesIn(xs, ys, k, 2 ** zs).filter(q => q[0].br), u = k / 2 ** zs / EXT, off = r => { for (let i = 2; i < r.length; i += 2) for (const e of [.25, .5, .75]) if (S.some(([s, X, Y]) => inSite(s, (r[i - 2] + (r[i] - r[i - 2]) * e - X) * u, (r[i - 1] + (r[i + 1] - r[i - 1]) * e - Y) * u))) return true; return false; };
   for (let f of V.transportation || []) { if (f.type !== 2 || f.p.brunnel === 'tunnel') continue; if (S.length && f.p.brunnel === 'bridge') f = { ...f, g: f.g.filter(r => !off(r)) }; /* 名所の橋の道は、水面には描かない */ const k = String(f.p.class).replace('_construction', ''); if (ROAD[k]) (m[k] ||= []).push(f); }
   return V._r = m;
 };
@@ -224,6 +224,7 @@ function paint(c, res, z, x, y, V, k) {
   for (const q of ORDER) if (R[q]) {
     const col = q === 'path' ? '#b9b0a0' : q === 'track' ? '#a5936f' : q === 'pier' ? '#9b8d78' : q === 'rail' || q === 'transit' ? '#6f655c' : '#56575b';
     lines(c, R[q], Math.max(ROAD[q] * m, z < 14 ? px * min : 0), col);
+    if ((q === 'path' || q === 'track') && (V.water || []).some(f => f.p.class === 'ocean')) { c.fillStyle = WATER; for (const f of V.water) if (f.type === 3 && f.p.class === 'ocean') { pathOf(c, f, 1); c.fill(); } const b = R[q].filter(f => f.p.brunnel === 'bridge'); if (b.length) lines(c, b, ROAD[q] * m, col); } /* 干潟の道は、海の上に線で出さない */
   }
   if (z >= 15) {
     for (const q of ['tertiary', 'secondary', 'primary', 'trunk', 'motorway']) if (R[q]) {

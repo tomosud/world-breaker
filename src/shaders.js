@@ -1,12 +1,12 @@
 import * as THREE from '../vendor/three.module.min.js';
 
 export const U = { // 全マテリアル共有のユニフォーム
-  uSun: { value: new THREE.Vector3(0, 1, 0) }, uTime: { value: 0 }, uNight: { value: 0 }, uCity: { value: 0 }, uCloud: { value: .48 },
+  uSun: { value: new THREE.Vector3(0, 1, 0) }, uTime: { value: 0 }, uNight: { value: 0 }, uCity: { value: 0 }, uKd: { value: new THREE.Vector2() }, uCloud: { value: .48 },
   uFog: { value: 1 / 15000 }, uSnow: { value: 3000 }, uFlashP: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 1)) }, uFlashC: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
   uBurn: { value: new THREE.Vector4() }, uGround: { value: 0 }, uUnder: { value: 0 }, uSurf: { value: 0 }, uIn: { value: new THREE.Vector3() }, uInP: { value: new THREE.Vector4() } // uIn: 室内の明かり、uInP: その中心と半径。 uSurf: いる水面の高さ、 uUnder: 海中にいるときのカメラの深さ
 };
 export const COMMON = /* glsl */`
-uniform vec3 uSun; uniform float uTime,uNight,uCity,uFog,uSnow,uCloud,uGround,uUnder,uSurf;
+uniform vec3 uSun; uniform float uTime,uNight,uCity,uFog,uSnow,uCloud,uGround,uUnder,uSurf; uniform vec2 uKd;
 float h12(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h12(i),h12(i+vec2(1,0)),f.x),mix(h12(i+vec2(0,1)),h12(i+vec2(1,1)),f.x),f.y); }
 vec3 skyCol(vec3 d){
@@ -149,11 +149,22 @@ export const buildingMat = patch(new THREE.MeshLambertMaterial({ side: THREE.Dou
       float hb=h12(grp+11.), inn=mix(.38+.75*f.y*f.y+.22*vn(vec2(p.x*3.,p.y*2.)+seed*9.),.72,fade), lev=mix(.10+.40*hb*hb,.21,fade); emi+=w*lit*lc*uNight*lev*inn*(sty>2.5?.45:.9)*(1.-kI);
       if(kI>.01){ // 視差：板 1 枚の奥に、視線と箱の交点から部屋を描く
         float gn2=bw<2.2?3.:bw<3.?2.:1., rid=floor(id.x/gn2), RW=bw*gn2, h0=h12(vec2(rid*3.1+seed*83.,id.y*1.7)), h1=h12(vec2(id.y*2.3+seed*19.,rid)), D=2.4+h1*2.2;
+        float hB=h12(vec2(seed*47.,sty+2.)), kd=sty>1.5||(sty>.5&&hB>.62)?5.:sty<.5&&hB<uKd.y?6.:uKd.x; bool ja=kd==1., tl=kd==2., wm=kd==3., of=kd==5., ru=kd==6.; // 部屋の柄。0 欧米 1 障子と畳 2 腰壁の塗り分けとタイル 3 土壁と敷物 5 事務所 6 田舎の木の家
         vec3 d=vec3(dot(V,vec3(N.z,0.,-N.x)),-V.y,max(dot(V,N),.07)), a=vec3((id.x-rid*gn2+f.x)*bw,f.y*fh,0.); d.xy+=step(abs(d.xy),vec2(1e-4))*1e-3;
-        vec3 tt=vec3(((d.x>0.?RW:0.)-a.x)/d.x,((d.y>0.?fh-.12:0.)-a.y)/d.y,D/d.z); float t=min(max(tt.x,0.),min(max(tt.y,0.),tt.z)); vec3 h=a+d*t, wc=mix(vec3(.62,.52,.38),mix(vec3(.45,.55,.56),vec3(.60,.58,.54),h1),step(.45,h0)), c;
-        if(t==tt.z){ c=wc*.8; vec2 g=vec2(h.x/.95+h0*7.,h.y/.8); float k=h12(floor(g)+h0*31.); vec2 e=abs(fract(g)-.5); if(k>.62&&max(e.x,e.y)<.36&&h.y>.8) c=(.5+.5*cos(6.28*(k*6.+vec3(0.,.33,.67))))*.45; } // 奥の壁と額・棚
+        vec3 tt=vec3(((d.x>0.?RW:0.)-a.x)/d.x,((d.y>0.?fh-.12:0.)-a.y)/d.y,D/d.z); float t=min(max(tt.x,0.),min(max(tt.y,0.),tt.z)); vec3 h=a+d*t, wc=mix(vec3(.62,.52,.38),mix(vec3(.45,.55,.56),vec3(.60,.58,.54),h1),step(.45,h0)), c; if(ja) wc=mix(vec3(.60,.54,.42),vec3(.52,.50,.40),h0); else if(tl) wc=h.y<1.15?mix(vec3(.16,.40,.38),vec3(.30,.42,.24),step(.5,h0)):vec3(.66,.64,.56); else if(wm) wc=mix(vec3(.66,.42,.24),vec3(.68,.58,.42),h0); else if(of) wc=vec3(.60,.62,.63); else if(ru) wc=mix(vec3(.36,.23,.13),vec3(.62,.55,.44),step(.55,h0))*(.85+.25*step(.12,fract(h.y*4.)));
+        if(t==tt.z&&kd>.5){ c=wc*.8; float x=h.x-RW*.5;
+          if(ja){ vec2 g=abs(fract(vec2(h.x/.45,h.y/.42))-.5); float s=step(h.y,1.95); c=mix(c,mix(vec3(.74,.70,.60),vec3(.20,.12,.07),step(.44,max(g.x,g.y))),s*step(.35,h1)); c=mix(c,vec3(.22,.13,.07),step(abs(h.y-2.),.05)); }
+          else if(tl){ c=mix(c,vec3(.62,.12,.08),step(abs(x),.32)*step(abs(h.y-1.75),.42)*step(.5,h1)); }
+          else if(wm){ float o=1.-step(.42,length(vec2(x,max(0.,h.y-1.45)))); c=mix(c,vec3(.17,.24,.26),o*step(.7,h.y)); c=mix(c,vec3(.45,.10,.07)*(.7+.6*step(.5,fract(h.y*5.))),step(.7,abs(x))*step(abs(x),1.25)*step(abs(h.y-1.5),.5)*step(.5,h1)); }
+          else if(of){ c=mix(c,vec3(.74),step(abs(x),RW*.3)*step(abs(h.y-1.65),.42)); c=mix(c,vec3(.10,.22,.38),step(h1,.4)*step(h.y,1.3)); }
+          else { float a2=step(abs(x),.75); c=mix(c,vec3(.33,.30,.27)*(.75+.4*h12(floor(vec2(h.x/.3,h.y/.18)))),a2); c=mix(c,mix(vec3(.03),vec3(3.,1.1,.25),uNight*step(h.y,.55)),step(abs(x),.42)*step(h.y,.85)); }
+        } else if(t==tt.z){ c=wc*.8; vec2 g=vec2(h.x/.95+h0*7.,h.y/.8); float k=h12(floor(g)+h0*31.); vec2 e=abs(fract(g)-.5); if(k>.62&&max(e.x,e.y)<.36&&h.y>.8) c=(.5+.5*cos(6.28*(k*6.+vec3(0.,.33,.67))))*.45; } // 奥の壁と額・棚
         else if(t==tt.x) c=wc*.62; else c=d.y<0.?mix(vec3(.30,.19,.11),vec3(.33,.32,.31),step(.5,off0(sty)))*(.8+.3*step(.5,fract(h.x*1.6))):vec3(.6)*(1.+3.*uNight*step(abs(h.x-RW*.5),.4)*step(abs(h.z-D*.5),.5));
-        float tz=D*.48/d.z; if(tz<t){ vec2 b=a.xy+d.xy*tz; float n=floor(b.x/.78), k=h12(vec2(n+rid*9.,id.y+seed*61.)), x=fract(b.x/.78)-.5, m=k>.84?max(step(length(vec2(x*.78,b.y-1.56)),.12),step(abs(x),.27)*step(b.y,1.42)):step(b.y,k<.55?.45+k*1.5:0.)*step(abs(x),.47); if(m>.5){ vec3 o=.5+.5*cos(6.28*(k*7.+vec3(0.,.3,.6))); c=mix(vec3(.30,.22,.15),o*.5,.55)*(.75+.35*step(.5,fract(b.y*2.7))); h.z=D*.48; } } // 家具と人影
+        if(t==tt.y&&kd>.5&&t<tt.z&&t<tt.x){ if(d.y<0.){ // 床
+            if(ja){ vec2 g=vec2(h.x/1.75,h.z/.88); g.x+=.5*mod(floor(g.y),2.); c=mix(vec3(.42,.43,.24),vec3(.07,.09,.06),step(.465,abs(fract(g.y)-.5))); } else if(tl) c=mix(vec3(.62,.60,.54),vec3(.34,.20,.15),mod(floor(h.x/.4)+floor(h.z/.4),2.)); else if(wm) c=mix(vec3(.46,.24,.14),mix(vec3(.42,.06,.05),vec3(.62,.46,.22),step(.6,fract(h.z*2.6))),step(abs(h.x-RW*.5),RW*.32)); else if(of) c=vec3(.23,.25,.28); }
+          else if(of) c=vec3(.62)*(1.+2.6*max(uNight,.25)*step(abs(fract(h.x/1.5)-.5),.1)); else if(ru||ja) c=mix(vec3(.50,.42,.32),vec3(.20,.12,.07),step(.36,abs(fract(h.x/.9)-.5))); }
+        float tz=D*.48/d.z; if(tz<t&&of){ vec2 b=a.xy+d.xy*tz; float n=floor(b.x/1.3), x=(fract(b.x/1.3)-.5)*1.3, k=h12(vec2(n+rid*9.,id.y+seed*61.)); float ds=step(b.y,.74)*step(.70,b.y)+step(b.y,.74)*step(.56,abs(x))*step(abs(x),.6), mo=step(abs(x),.27)*step(abs(b.y-1.02),.17)*step(k,.8), pe=k>.7?max(step(length(vec2(x-.1,b.y-1.24)),.12),step(abs(x-.1),.24)*step(b.y,1.12)):0.; if(ds+mo+pe>.5){ c=mo>.5?mix(vec3(.03),vec3(.35,.6,.9)*(1.+uNight),step(abs(x),.24)*step(abs(b.y-1.02),.14)*step(k,.5)):pe>.5?.4*(.5+.5*cos(6.28*(k*7.+vec3(0.,.3,.6)))):vec3(.55,.50,.44); h.z=D*.48; } } // 机と画面
+        else if(tz<t){ vec2 b=a.xy+d.xy*tz; if(ja) b.y*=1.35; float n=floor(b.x/.78), k=h12(vec2(n+rid*9.,id.y+seed*61.)), x=fract(b.x/.78)-.5, m=k>.84?max(step(length(vec2(x*.78,b.y-1.56)),.12),step(abs(x),.27)*step(b.y,1.42)):step(b.y,k<.55?.45+k*1.5:0.)*step(abs(x),.47); if(m>.5){ vec3 o=.5+.5*cos(6.28*(k*7.+vec3(0.,.3,.6))); c=mix(vec3(.30,.22,.15),o*.5,.55)*(.75+.35*step(.5,fract(b.y*2.7))); h.z=D*.48; } } // 家具と人影
         float on=lit*uNight; vec3 li=mix(vec3(.46,.48,.50),vec3(.012,.016,.028),uNight)*exp(-h.z*.42)+on*lc*(.35+.55*hb)*(.65+.35*h.y/fh); c*=li;
         float s=clamp((f.x-q.x)/(q.y-q.x),0.,1.), v=clamp((f.y-q.z)/(q.w-q.z),0.,1.), cw=r2>.4?.07+.17*r1:0.; vec3 cc=mix(vec3(.80,.77,.70),.45+.4*cos(6.28*(h0+vec3(0.,.33,.67))),step(.55,h1)*.6), cl=mix(vec3(.42),vec3(.012,.014,.02),uNight)+on*lc*.32;
         if(min(s,1.-s)<cw) c=cc*cl*(.72+.28*sin(f.x*bw*46.)); else if(r1>.72&&v>1.-(r1-.72)*2.2) c=cc*cl*(.85+.15*step(.25,fract(a.y*9.))); // カーテンとすだれ

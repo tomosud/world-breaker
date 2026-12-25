@@ -1,6 +1,6 @@
 // スマホの操作。壊したい所をタップする。左下で移動、右下で上下と武器、上のほうをなぞると向きが変わる
 import * as THREE from '../vendor/three.module.min.js';
-const $ = s => document.querySelector(s), V3 = THREE.Vector3, NAME = ['プラズマ', 'レーザー', 'メテオ', 'ブラックホール', '爆弾', '犬'];
+const $ = s => document.querySelector(s), V3 = THREE.Vector3, NAME = ['レーザー', 'プラズマ', 'メテオ', 'ブラックホール', '爆弾', '犬'];
 export class Touch {
   constructor(c) { // c: { P, cam, k, mouse, look, setW, wpn, playing, menu, floor }
     this.c = c; this.lift = 1; this.F = new Map(); this.mv = null; this.up = this.dn = 0; this.shot = 0; this.dir = null; this.hold = null; const cv = $('#c'), st = $('#stick'), nb = st.firstElementChild;
@@ -20,7 +20,7 @@ export class Touch {
     const { P, k, mouse } = this.c, on = this.c.playing(); if (!on) { this.F.clear(); this.mv = null; this.shot = this.up = this.dn = 0; this.dir = null; if (this.was) mouse.l = false; this.was = 0; if (this.c.loading()) this.lift = 1; return; }
     if (this.lift) { this.lift = 0; P.fly = true; P.ground = false; P.hold = 26; } // 着いたら、飛んだ状態から始める
     const now = performance.now(); let h = null; for (const f of this.F.values()) { if (!f.m && now - f.t > 190) f.m = 2; if (f.m === 2) h = [f.x, f.y]; }
-    if (h) { this.dir = this.ray(...h); mouse.l = true; this.was = 1; this.shot = 0; } else if (this.shot > 0) { this.shot -= dt; this.dir = this.ray(...this.tap); mouse.l = !this.fired; this.was = 1; if (this.c.wpn() === 1) mouse.l = this.shot > .12; } else if (this.was) { this.was = 0; mouse.l = false; this.dir = null; }
+    if (h) { this.dir = this.ray(...h); mouse.l = true; this.was = 1; this.shot = 0; } else if (this.shot > 0) { this.shot -= dt; this.dir = this.ray(...this.tap); mouse.l = !this.fired; this.was = 1; if (this.c.wpn() === 0) mouse.l = this.shot > .12; } else if (this.was) { this.was = 0; mouse.l = false; this.dir = null; }
     if (this.mv) { const { a, b } = this.mv, l = Math.hypot(a, b); if (l > .12) { k.ax = a * .35; k.az = b; P.look(a * Math.abs(a) * (b < -.3 ? -1.1 : 1.5) * dt, 0); if (l > .93 && b > .4) k.pb = true; } }
     if (this.up) k.pup = true; if (this.dn) k.pdown = true; P.easy = !this.c.room(); if (!P.easy) P.hold = null;
   }
