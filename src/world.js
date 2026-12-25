@@ -172,8 +172,8 @@ export class World {
     for (const t of this.tiles.values()) if (t.mesh && t.z > 13) (t.cq ||= new Set()).add(c); this.dug = 1;
   }
   digAll() { // 穴の形の作り直しは、見えている地面だけ、升目ごとに 1 コマ 3 ミリ秒まで。隠れている分は、見えたときに直す。当たり判定は off() がすぐ反映する
-    const t0 = performance.now(), end = t0 + 3; if (t0 < (this.digT || 0)) return; let left = 0;
-    for (const t of this.tiles.values()) { if (!t.mesh?.visible) continue; if (t.cq) { this.mark(t, t.cq); t.cq = null; } if (t.todo?.size) { if (performance.now() < end) this.patch(t, end); left += t.todo.size; } } if (!left) this.digT = t0 + 60;
+    const t0 = performance.now(), end = t0 + 3; if (t0 < (this.digT || 0) || (this.busy > 4 && (this.skipD = !this.skipD))) return; /* 建物の崩れで忙しいコマの次は、1 回おきに休む */ let left = 0;
+    for (const t of this.tiles.values()) { if (!t.mesh?.visible) continue; if (t.cq) { this.mark(t, t.cq); t.cq = null; } if (t.todo?.size) { if (performance.now() < end) this.patch(t, end); left += t.todo.size; } } if (!left) this.digT = t0 + 120;
   }
   reg(c, L) { // 影響する範囲を格子に登録する。穴が広がったら登録し直す
     const { x, z, x2, z2, s } = c, again = c.L > 0; c.L = L; const a0 = Math.floor((Math.min(x, x2 ?? x) - L) / CG), a1 = Math.floor((Math.max(x, x2 ?? x) + L) / CG), b0 = Math.floor((Math.min(z, z2 ?? z) - L) / CG), b1 = Math.floor((Math.max(z, z2 ?? z) + L) / CG);
