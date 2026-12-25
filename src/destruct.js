@@ -86,9 +86,9 @@ export class Broken {
       if (k > 0 ? !M[c.n * nl + k - 1] : this.mh || !rubble) this.cap(c, k, false, 2);
     }
     if (rubble && !this.sunk && !this.mh && this.style !== 4) { // 瓦礫の山
-      const hr = Math.min(5, .6 + (this.y1 - this.gy) * .045), g = this.gy;
+      const hr = Math.min(3, .5 + (this.y1 - this.gy) * .034), g = this.gy;
       for (const c of this.list) if (!M[c.n * nl]) {
-        const f = c.P[0], hy = (x, z) => g + .1 + hash(Math.round(x * 16), Math.round(z * 16), 3) * hr * .7, top = g + hr * (.5 + hash(c.n, 5) * .9); mb.kind = 2; mb.color(...this.C);
+        const f = c.P[0], lim = nl > 1 && M[c.n * nl + 1] ? Math.max(.3, this.lh * .4) : 99, /* 上の階が残る所では、天井を突き抜けない高さに */ hy = (x, z) => g + .1 + Math.min(lim * .6, hash(Math.round(x * 16), Math.round(z * 16), 3) * hr * .7), top = g + Math.min(lim, hr * (.5 + hash(c.n, 5) * .9)); mb.kind = 2; mb.color(...this.C);
         for (let e = 0; e < f.length; e += 3) { const j = (e + 3) % f.length, ax = f[e], az = f[e + 1], bx = f[j], bz = f[j + 1], ya = hy(ax, az), yb = hy(bx, bz); mb.wall(ax, az, bx, bz, this.y0, this.y0, ya, yb, 0, 1, g);
           const ux = bx - ax, uy = yb - ya, uz = bz - az, vx = c.cx - ax, vy = top - ya, vz = c.cz - az; let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = -Math.sign(ny || 1) * -1 / (Math.hypot(nx, ny, nz) || 1); nx *= l; ny *= l; nz *= l;
           const a = mb.v(ax, ya, az, nx, ny, nz, ax, az), b = mb.v(bx, yb, bz, nx, ny, nz, bx, bz), d = mb.v(c.cx, top, c.cz, nx, ny, nz, c.cx, c.cz); mb.tri(a, d, b); }
@@ -102,7 +102,10 @@ export class Broken {
   }
   colAt(x, z) { const a = x * this.cs + z * this.sn - this.a0, b = -x * this.sn + z * this.cs - this.b0, i = Math.floor(a / this.sa), j = Math.floor(b / this.sb); return i < 0 || j < 0 || i >= this.nx || j >= this.nz ? null : this.cols[j * this.nx + i]; }
   solid(x, y, z, A = this.alive) { if (y < this.y0 || y > this.y1) return false; const c = this.colAt(x, z); if (!c) return false; const k = Math.max(0, Math.min(this.nl - 1, Math.floor((y - this.base) / this.lh))); return !!A[c.n * this.nl + k] && (!this.sk || y <= this.sk.at(x, z)) && inPoly(this.R, x, z); }
-  topUnder(x, y, z) { const c = this.colAt(x, z); if (!c || !inPoly(this.R, x, z)) return -1e9; for (let k = Math.min(this.nl - 1, Math.floor((y - this.base) / this.lh)); k >= 0; k--) if (this.alive[c.n * this.nl + k]) return this.sk ? Math.min(this.base + (k + 1) * this.lh, this.sk.at(x, z)) : this.base + (k + 1) * this.lh; return this.sunk ? -1e9 : this.gy + .5; }
+  topUnder(x, y, z) { const c = this.colAt(x, z); if (!c || !inPoly(this.R, x, z)) return -1e9; for (let k = Math.min(this.nl - 1, Math.floor((y - this.base) / this.lh)); k >= 0; k--) if (this.alive[c.n * this.nl + k]) return this.sk ? Math.min(this.base + (k + 1) * this.lh, this.sk.at(x, z)) : this.base + (k + 1) * this.lh; return this.sunk ? -1e9 : this.heap(x, z, c); }
+  heap(x, z, c) { // 見えている瓦礫の山の高さ。geo() の形に合わせ、山の上を歩けるようにする
+    if (this.mh || this.style === 4) return this.gy + .1; const hr = Math.min(3, .5 + (this.y1 - this.gy) * .034), t = Math.min(1, Math.hypot(x - c.cx, z - c.cz) / (Math.max(this.sa, this.sb) * .6)); return this.gy + Math.min(this.nl > 1 && this.alive[c.n * this.nl + 1] ? Math.max(.3, this.lh * .4) : 99, hr * ((.5 + hash(c.n, 5) * .9) * (1 - t) + .4 * t)) + .08;
+  }
   ray(x, y, z, d, T, A) { // A: 落下中のかたまりを調べるときの残りマス
     if (!A && !this.left) return T; const qx = this.cx - x, qz = this.cz - z, dh = Math.hypot(d.x, d.z), st = Math.min(this.S, this.lh) * .3; let t0 = 0, t1 = T;
     if (dh > .01) { const tc = (qx * d.x + qz * d.z) / dh / dh, h = this.rad / dh; t0 = Math.max(0, tc - h); t1 = Math.min(T, tc + h); }
@@ -197,7 +200,8 @@ class Falling { // 落下中のかたまり。落ちている間も削れ、切�
   end() { this.g.removeFromParent(); this.mesh.geometry.dispose(); }
 }
 
-const ND = 2400;
+import { FIX } from './tier.js';
+const ND = FIX.debris;
 export class Destruction {
   constructor(w, fx, audio) {
     this.w = w; this.fx = fx; this.audio = audio; this.q = []; this.fall = []; this.born = []; this.at = new THREE.Vector3(); this.dirty = new Set(); this.check = new Set(); this.time = 0; this.shake = 0; this.score = { cells: 0, blds: 0, yen: 0, trees: 0 }; this.onBreak = () => { }; this.onBlast = () => { }; this.onCrush = () => { }; this.onGas = () => { }; this.gas = []; this.gain = 0; this.onDent = () => { };

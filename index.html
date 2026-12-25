@@ -2,10 +2,11 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>WORLD BREAKER — 世界のどこでも壊せる</title>
 <meta name="description" content="実在の地図データから世界中の街を3Dで生成し、空を飛びながらどんな建物でも破壊できるブラウザゲーム。">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23101a28'/><path d='M7 26V10l7-3v7l4-2 7 14z' fill='%23ff7a45'/></svg>">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#101a28">
 <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
 <link rel="modulepreload" href="vendor/three.module.min.js">
 <link rel="stylesheet" href="style.css">
@@ -20,8 +21,10 @@
   <ul id="log" aria-live="off"></ul>
   <section id="card" aria-label="国の案内"><b></b><span></span><dl></dl></section>
   <figure id="shot"><img alt=""><figcaption><b></b><span></span><small></small></figcaption></figure>
+  <aside id="note" aria-live="polite"></aside>
   <div id="fade"></div><div id="white"></div><div id="hint"></div><div id="cross"></div><div id="target"></div><div id="combo"></div>
   <div class="bl"><div><b id="spd">0</b><span>km/h</span></div><div><b id="alt">0</b><span>m</span></div><i id="fly">飛行中</i></div>
+  <div id="stick" class="mo-only"><i></i></div><button id="goUp" class="mo-only" aria-label="上がる">▲</button><button id="goDn" class="mo-only" aria-label="下がる">▼</button><button id="arms" class="mo-only" aria-label="武器を選ぶ"></button><button id="pause" class="mo-only" aria-label="メニューを開く">≡</button>
   <div id="wpn"><button><kbd>1</kbd>プラズマ弾</button><button><kbd>2</kbd>レーザー</button><button><kbd>3</kbd>メテオ</button><button><kbd>4</kbd>ブラックホール</button><button><kbd>5</kbd>爆弾</button><button><kbd>6</kbd>犬</button></div>
 </div>
 
@@ -31,7 +34,7 @@
   <button id="start" class="go">この場所で始める</button>
   <form id="search"><input id="q" type="search" placeholder="地名・住所・座標" aria-label="行き先を検索" autocomplete="off"><button>探す</button></form>
   <div id="res" aria-live="polite"></div>
-  <div class="row"><button id="openMap">世界地図から選ぶ</button><button id="rand">どこかの街へ</button></div>
+  <div class="row"><button id="openMap">世界地図から選ぶ</button><button id="rand">どこかの街へ</button><button id="openBook">旅のノート</button></div>
   <div id="spots"></div>
   <div class="set">
     <label>時刻 <output id="timeL"></output><input id="time" type="range" min="0" max="24" step="0.1"></label>
@@ -40,10 +43,13 @@
     <label>画質 <select id="qual"><option value="auto">自動</option><option value="low">軽い</option><option value="high">きれい</option></select></label>
     <button id="mute">音 オン</button>
   </div>
-  <dl><dt>W A S D / 矢印</dt><dd>移動（長押し・2回押しで加速）</dd><dt>マウス</dt><dd>視点・クリックで攻撃</dd><dt>Space</dt><dd>ジャンプ・上昇</dd><dt>F / Space 2回</dt><dd>飛行の切り替え</dd><dt>C</dt><dd>下降</dd><dt>Shift</dt><dd>加速（勢いをつけてぶつかると建物を突き破る）</dd><dt>1–6 / 右クリック</dt><dd>武器の切り替え</dd><dt>T / R</dt><dd>時刻を進める・戻す</dd><dt>ゲームパッド</dt><dd>A ジャンプ・Y 飛行・LT 加速・RT 攻撃・LB/RB 武器</dd><dt>M / H</dt><dd>地図・表示を隠す</dd></dl>
+  <dl class="mo-only"><dt>画面をタップ</dt><dd>その場所を攻撃（押し続けると連射）</dd><dt>画面をなぞる</dt><dd>向きを変える</dd><dt>左下の丸</dt><dd>移動。深く倒すと速く、建物も突き破る</dd><dt>▲ ▼</dt><dd>上がる・下がる。地面に着くと歩く</dd><dt>右下の丸</dt><dd>武器を選ぶ</dd></dl>
+  <dl class="pc"><dt>W A S D / 矢印</dt><dd>移動（長押し・2回押しで加速）</dd><dt>マウス</dt><dd>視点・クリックで攻撃</dd><dt>Space</dt><dd>ジャンプ・上昇</dd><dt>F / Space 2回</dt><dd>飛行の切り替え</dd><dt>C</dt><dd>下降</dd><dt>Shift</dt><dd>加速（勢いをつけてぶつかると建物を突き破る）</dd><dt>1–6 / 右クリック</dt><dd>武器の切り替え</dd><dt>T / R</dt><dd>時刻を進める・戻す</dd><dt>ゲームパッド</dt><dd>A ジャンプ・Y 飛行・LT 加速・RT 攻撃・LB/RB 武器</dd><dt>M / N / H</dt><dd>地図・旅のノート・表示を隠す</dd></dl>
 </main>
 
 <section id="map" aria-label="世界地図"><canvas></canvas><div class="mt"><button id="closeMap">戻る</button><button id="zi" aria-label="拡大">＋</button><button id="zo" aria-label="縮小">−</button><button id="lamp" aria-pressed="true">夜の明かり</button></div><button id="goPin" class="go" hidden></button><p>行きたい場所をクリック</p></section>
+
+<section id="book" aria-label="旅のノート"><h2></h2><button id="closeBook">戻る</button><div></div></section>
 
 <div id="load"><img id="loadMap" src="src/world.webp" width="2048" height="1640" alt=""><i id="loadPin"></i><div id="loadName"></div><div class="bar"><i id="loadBar"></i></div><div id="loadSub">街を組み立てています</div></div>
 <footer><span id="fps"></span> fps ・ © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors ・ <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> ・ <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> ・ <a href="https://overturemaps.org/" target="_blank" rel="noopener">Overture Maps Foundation</a> ・ 標高 <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a> ・ 夜景 <a href="https://www.earthdata.nasa.gov/gibs" target="_blank" rel="noopener">NASA GIBS</a> ・ 写真と説明 <a href="https://commons.wikimedia.org/" target="_blank" rel="noopener">Wikimedia Commons</a> / <a href="https://ja.wikipedia.org/" target="_blank" rel="noopener">Wikipedia</a> / <a href="https://openverse.org/" target="_blank" rel="noopener">Openverse</a><span class="mo"> ・ 人口 <a href="https://data.worldbank.org/" target="_blank" rel="noopener">World Bank</a> ・ <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener">Rates By Exchange Rate API</a></span><a id="lastShot" target="_blank" rel="noopener" hidden></a></footer>

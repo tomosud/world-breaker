@@ -2,6 +2,8 @@
 import earcut from '../vendor/earcut.min.js';
 import { culture, look, climate, soft, ready as regions } from './culture.js';
 import { MeshBuf, hash, inPoly } from './meshbuf.js';
+import { SITES, inSite } from './sites.js';
+import { cityAt, CLEAR } from './cities.js';
 import { pick, shape, frame, tags, parts, grow } from './forms.js';
 
 let TILES = '';
@@ -174,7 +176,7 @@ function landColors(lat, lon) {
   const q = climate(lat, lon), a = q.dry, w = Math.max(0, Math.min(1, (q.cold - 12) / 8)), cold = Math.max(0, Math.min(1, (-q.cold - 9) / 14)), g2 = (a0, b0) => mixc(a0, b0, w); // 熱帯は濃い緑と赤土、寒冷地は褪せた色へ
   const m = (g, s) => css(mixc(mixc(g, s, Math.min(1, a * 1.15)), [205, 212, 216], cold * 0.6));
   return {
-    base: m(g2([138, 142, 98], [128, 128, 72]), mixc([206, 184, 140], [204, 160, 112], w)), city: m([158, 154, 146], [190, 172, 142]),
+    base: m(g2([138, 142, 98], [128, 128, 72]), mixc([206, 184, 140], [204, 160, 112], w)), city: cityAt(lat, lon, .3) ? '#74736f' : m([158, 154, 146], [176, 165, 146]),
     grass: m(g2([112, 142, 70], [96, 142, 56]), [164, 152, 94]), wood: m(mixc(g2([62, 92, 50], [40, 84, 38]), [52, 78, 58], cold), [112, 116, 70]), farm: m([156, 156, 92], [168, 158, 98]),
     sand: css([222, 200, 150]), rock: css([142, 132, 120]), ice: css([236, 242, 248]), wet: m([98, 124, 84], [140, 140, 96])
   };
@@ -197,9 +199,9 @@ function lines(c, fs, w, col, dash) {
   let n = 0; c.beginPath(); for (const f of fs) for (let q = 0; q < f.g.length; q++) { if (!seen(f, q, w)) continue; const r = f.g[q]; n++; c.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) c.lineTo(r[i], r[i + 1]); }
   if (n) c.stroke(); c.setLineDash([]);
 }
-const roadsBy = V => {
-  if (V._r) return V._r; const m = {};
-  for (const f of V.transportation || []) { if (f.type !== 2 || f.p.brunnel === 'tunnel') continue; const k = String(f.p.class).replace('_construction', ''); if (ROAD[k]) (m[k] ||= []).push(f); }
+const roadsBy = (V, zs, xs, ys, k) => {
+  if (V._r) return V._r; const m = {}, S = sitesIn(xs, ys, k, 2 ** zs).filter(q => q[0].br), u = k / 2 ** zs / EXT, off = r => { const i = r.length >> 2 << 1; return S.some(([s, X, Y]) => inSite(s, (r[i] - X) * u, (r[i + 1] - Y) * u)); };
+  for (let f of V.transportation || []) { if (f.type !== 2 || f.p.brunnel === 'tunnel') continue; if (S.length && f.p.brunnel === 'bridge') f = { ...f, g: f.g.filter(r => !off(r)) }; /* 名所の橋の道は、水面には描かない */ const k = String(f.p.class).replace('_construction', ''); if (ROAD[k]) (m[k] ||= []).push(f); }
   return V._r = m;
 };
 function paint(c, res, z, x, y, V, k) {
@@ -217,7 +219,7 @@ function paint(c, res, z, x, y, V, k) {
     if (f.type === 3) { c.fillStyle = '#8b8b8b'; pathOf(c, f, 1); c.fill(); }
     else if (f.type === 2) { const w = f.p.class === 'runway' ? 45 : 16; lines(c, [f], w * m, '#5d5e61'); if (w === 45) lines(c, [f], 1 * m, '#eee', [30 * m, 20 * m]); }
   }
-  const R = roadsBy(V), min = z < 12 ? .5 : .9;
+  const R = roadsBy(V, zs, xs, ys, k), min = z < 12 ? .5 : .9;
   if (z >= 14) for (const q of ORDER) if (R[q] && ROAD[q] >= 7 && q !== 'motorway') lines(c, R[q], (ROAD[q] + 5) * m, '#aaa69d');
   for (const q of ORDER) if (R[q]) {
     const col = q === 'path' ? '#b9b0a0' : q === 'track' ? '#a5936f' : q === 'pier' ? '#9b8d78' : q === 'rail' || q === 'transit' ? '#6f655c' : '#56575b';
@@ -238,7 +240,7 @@ function glow(c, res, z, x, y, V, k) {
   const [zs, xs, ys, d] = source(z, x, y);
   c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#000'; c.fillRect(0, 0, res, res);
   c.save(); view(c, res, z, x, y, zs, xs, ys, d); c.lineCap = 'round';
-  const m = EXT / (k / 2 ** zs), px = EXT / (res * 2 ** d), R = roadsBy(V);
+  const m = EXT / (k / 2 ** zs), px = EXT / (res * 2 ** d), R = roadsBy(V, zs, xs, ys, k);
   c.fillStyle = z < 13 ? '#161616' : '#121212'; for (const f of V.landuse || []) if (f.type === 3 && /residential|commercial|retail|suburb|neighbourhood|quarter|industrial/.test(f.p.class)) { pathOf(c, f, 1); c.fill(); }
   for (const [w, a] of [[3.2, .16], [2, .25], [1.1, .5]]) for (const q of ORDER) if (R[q] && ROAD[q] >= 4 && q !== 'rail' && q !== 'transit') lines(c, R[q], Math.max(ROAD[q] * w * m, px), `rgba(255,255,255,${a * (ROAD[q] > 8 ? 1 : .55)})`);
   c.restore();
@@ -322,6 +324,9 @@ function slim(r, e) { // ほぼ一直線に並ぶ点を省く。見た目は変�
   if (r.length < 10) return r; const o = [], n = r.length; let px = r[n - 2], py = r[n - 1]; for (let i = 0; i < n; i += 2) { const x = r[i], y = r[i + 1], j = (i + 2) % n, dx = r[j] - px, dy = r[j + 1] - py, l = Math.hypot(dx, dy); if (l > .01 && Math.abs((x - px) * dy - (y - py) * dx) / l < e && (x - px) * dx + (y - py) * dy > 0 && (r[j] - x) * dx + (r[j + 1] - y) * dy > 0 || Math.hypot(x - px, y - py) < e * .7) continue; o.push(x, y); px = x; py = y; }
   return o.length >= 6 ? o : r;
 }
+function sitesIn(tx, ty, k, n = 16384) { // このタイルにかかる名所と、タイル内での中心の位置
+  const m = k / n / EXT, o = []; if (tx < 0) return o; for (const s of SITES) { const X = ((s.lon / 360 + .5) * n - tx) * EXT, Y = ((.5 - Math.log(Math.tan(Math.PI / 4 + s.lat * Math.PI / 360)) / (2 * Math.PI)) * n - ty) * EXT, r = (s.r + 40) / m; if (X > -r && Y > -r && X < EXT + r && Y < EXT + r) o.push([s, X, Y]); } return o;
+}
 function buildings(V, zs, k, tx, ty) { // タイル単位で 1 度だけ整形
   if (V._b) return V._b;
   const m = k / 2 ** zs / EXT, B = [], HO = V._o = []; let n = 0;
@@ -363,6 +368,8 @@ function buildings(V, zs, k, tx, ty) { // タイル単位で 1 度だけ整形
       }
     }
   }
+  for (const [la, lo, r] of CLEAR) { const X = ((lo / 360 + .5) * 16384 - tx) * EXT, Y = ((.5 - Math.log(Math.tan(Math.PI / 4 + la * Math.PI / 360)) / (2 * Math.PI)) * 16384 - ty) * EXT; if (X > -400 && Y > -400 && X < EXT + 400 && Y < EXT + 400) for (let i = B.length - 1; i >= 0; i--) if (!B[i].br && Math.hypot(B[i].bx - X, B[i].by - Y) * m < r) B.splice(i, 1); }
+  for (const [s, X, Y] of sitesIn(tx, ty, k)) for (let i = B.length - 1; i >= 0; i--) { const b = B[i]; if (b.br && !s.br) continue; let x = 0, y = 0; const r = b.rings[0]; for (let j = 0; j < r.length; j += 2) { x += r[j]; y += r[j + 1]; } if (inSite(s, (x / r.length * 2 - X) * m, (y / r.length * 2 - Y) * m) || (!b.br && inPoly(b.rings, X, Y))) B.splice(i, 1); } // 名所の専用の形が建つ所は、地図の建物をどける
   for (const T of LANDMARKS) { // 鉄塔は箱を積むと別物になるので専用形状に差し替える
     const [mx, my] = [T.lon / 360 + .5, .5 - Math.log(Math.tan(Math.PI / 4 + T.lat * Math.PI / 360)) / (2 * Math.PI)].map(v => v * 16384); if (Math.floor(mx) !== tx || Math.floor(my) !== ty) continue;
     const X = (mx - tx) * EXT, Y = (my - ty) * EXT, cell = Math.min(3, X >> 10) + 4 * Math.min(3, Y >> 10), cs = Math.cos(T.rot), sn = Math.sin(T.rot);
@@ -420,9 +427,9 @@ function pois(V, k) { // 名前のある施設（壊した建物の名前に使�
 }
 const KIND = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'path'];
 async function roads({ x, y, k }) { // 車と歩行者が通る線（z14 タイル単位、メートル）
-  const V = await vector(14, x, y), sc = 64, X0 = x * sc - .5, Y0 = y * sc - .5, H0 = await ready(12, X0 - 8, Y0 - 8, X0 + sc + 8, Y0 + sc + 8), m = k / 16384 / EXT, H = (a, b) => H0(X0 + a / 64, Y0 + b / 64), info = [], pts = [];
+  const V = await vector(14, x, y), sc = 64, X0 = x * sc - .5, Y0 = y * sc - .5, H0 = await ready(12, X0 - 8, Y0 - 8, X0 + sc + 8, Y0 + sc + 8), m = k / 16384 / EXT, H = (a, b) => H0(X0 + a / 64, Y0 + b / 64), info = [], pts = [], SB = sitesIn(x, y, k);
   for (const f of V.transportation || []) {
-    const rl = f.p.class === 'rail' ? 8 : f.p.class === 'transit' ? 9 : 0, c = rl || KIND.indexOf(f.p.class); if (f.type !== 2 || c < 0 || (rl && (f.p.service || /subway|funicular/.test(f.p.subclass) && f.p.brunnel !== 'bridge')) || f.p.brunnel === 'tunnel' || f.p.indoor || f.p.layer < 0 || f.p.level < 0) continue; const br = f.p.brunnel === 'bridge'; if (br && c > 5 && !rl) continue;
+    const rl = f.p.class === 'rail' ? 8 : f.p.class === 'transit' ? 9 : 0, c = rl || KIND.indexOf(f.p.class); if (f.type !== 2 || c < 0 || (rl && (f.p.service || /subway|funicular/.test(f.p.subclass) && f.p.brunnel !== 'bridge')) || f.p.brunnel === 'tunnel' || f.p.indoor || f.p.layer < 0 || f.p.level < 0) continue; const br = f.p.brunnel === 'bridge'; if (br && (c > 5 && !rl || SB.some(([s, X, Y]) => s.br && f.g.some(r => { const i = r.length >> 2 << 1; return inSite(s, (r[i] - X) * m, (r[i + 1] - Y) * m); })))) continue; // 名所の橋は高さが違うので、車を通さない
     const lay = Math.max(1, Math.min(4, f.p.layer || 1));
     for (const r of f.g) {
       let len = 0; for (let i = 2; i < r.length; i += 2) len += Math.hypot(r[i] - r[i - 2], r[i + 1] - r[i - 1]); if (len * m < 12) continue; const n = r.length, a = br && H(r[0], r[1]), b = br && H(r[n - 2], r[n - 1]); let s = 0; info.push(pts.length / 3, n / 2, ROAD[f.p.class], c, f.p.oneway || 0, len * m);
@@ -518,7 +525,7 @@ function plant(V, x, y, k, m, H, ox, oy, lat, lon) {
   const { dry, cold } = climate(lat, lon), S = 112, [, c] = ctxOf('mask', S), w = 1 / m;
   c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#000'; c.fillRect(0, 0, S, S); view(c, S, 16, x, y, 14, x >> 2, y >> 2, 2); c.lineCap = 'round';
   for (const f of V.landcover || []) if (f.type === 3 && /wood|grass/.test(f.p.class)) { c.fillStyle = f.p.class === 'wood' ? '#a00' : '#180000'; pathOf(c, f, 1); c.fill(); }
-  const R = roadsBy(V);
+  const R = roadsBy(V, 14, x >> 2, y >> 2, k);
   for (const q of ['tertiary', 'secondary', 'primary', 'trunk']) if (R[q]) lines(c, R[q], (ROAD[q] + 9) * w, '#500000');
   for (const q of ORDER) if (R[q]) lines(c, R[q], (ROAD[q] + 1.5) * w, '#000');
   c.fillStyle = '#000'; c.strokeStyle = '#000'; c.lineWidth = 4 * w; c.beginPath(); for (const f of V.building || []) if (f.type === 3) for (let q = 0; q < f.g.length; q++) if (seen(f, q, 4 * w)) { const r = f.g[q]; c.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) c.lineTo(r[i], r[i + 1]); c.closePath(); } c.fill(); c.stroke(); // まとめて 1 回で塗る
@@ -540,7 +547,7 @@ async function map({ z, x, y, res }) {
   const px = EXT / res;
   for (const f of V.landcover || []) if (f.type === 3) { const q = f.p.class; g.fillStyle = q === 'wood' ? '#28433d' : q === 'ice' ? '#7d90a3' : q === 'sand' ? '#4a4840' : '#2b413f'; pathOf(g, f, 1); g.fill(); }
   g.fillStyle = '#0d1722'; for (const f of V.water || []) if (f.type === 3) { pathOf(g, f, 1); g.fill(); }
-  const R = roadsBy(V), m = EXT / (k / 2 ** z);
+  const R = roadsBy(V, z, x, y, k), m = EXT / (k / 2 ** z);
   for (const q of ORDER) if (R[q] && (ROAD[q] > 6 || z > 12)) lines(g, R[q], Math.max(ROAD[q] * m, px * (ROAD[q] > 14 ? 1.3 : .7)), ROAD[q] > 14 ? '#8b7a58' : '#4a5a6b');
   if (z >= 13) { g.fillStyle = '#46586a'; for (const f of V.building || []) if (f.type === 3) { pathOf(g, f, 1); g.fill(); } }
   const bmp = c.transferToImageBitmap(); return [{ bmp, places: places(V, z, x, y) }, [bmp]];

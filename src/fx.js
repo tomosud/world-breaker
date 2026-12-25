@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { U, COMMON, patch } from './shaders.js';
-const NP = 1500;
+import { FIX } from './tier.js';
+const NP = FIX.puffs;
 function puffTex() { // 煙の形を 4 種類焼き込む（rg=法線, b=奥まった所の暗さ, a=厚み）。もこもこした塊は小さな球の集まりから作る
   const T = 128, S = T * 2, d = new Uint8Array(S * S * 4), h = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); }, vn = (x, y) => { const i = Math.floor(x), j = Math.floor(y); let f = x - i, g = y - j; f = f * f * (3 - 2 * f); g = g * g * (3 - 2 * g); return (h(i, j) * (1 - f) + h(i + 1, j) * f) * (1 - g) + (h(i, j + 1) * (1 - f) + h(i + 1, j + 1) * f) * g; }, fb = (x, y) => vn(x, y) * .5 + vn(x * 2.1, y * 2.1) * .27 + vn(x * 4.3, y * 4.3) * .15 + vn(x * 9, y * 9) * .08;
   for (let k = 0; k < 4; k++) {

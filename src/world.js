@@ -1,3 +1,4 @@
+import { FIX } from './tier.js';
 import * as THREE from '../vendor/three.module.min.js';
 import { buildingMat, groundMat, bedMat, U, simple } from './shaders.js';
 import { hash, inPoly } from './meshbuf.js';
@@ -104,7 +105,7 @@ export class World {
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (cy + j >= 0 && cy + j < n) { for (const t of rec(z, cx + i, cy + j)[1]) show.add(t); }
     for (const [key, t] of this.tiles) { if (t.mesh) { t.mesh.visible = show.has(t); if (t.bm) t.bm.visible = U.uUnder.value > 0; const y = t.low === now ? -30 : 0; if (t.mesh.position.y !== y) { t.mesh.position.y = y; t.mesh.updateMatrix(); t.mesh.updateMatrixWorld(true); } } if (now - t.used > (t.z > 13 ? 240 : 900) && !show.has(t) && !t.busy) { this.freeTile(t); this.tiles.delete(key); } }
     // 建物セル
-    const R0 = 1150 * this.quality, R1 = (3000 + Math.min(1500, alt * 2)) * this.quality, s = k / 65536, gx = Math.floor(mx * 65536), gy = Math.floor(my * 65536), r = Math.ceil(R1 / s), eye = this.eye || cam, ex = cam.x - eye.x, ez = cam.z - eye.z, go = this.go, gl = go ? Math.hypot(go.x, go.z) : 0, fast = Math.min(1, gl / 600), fx = gl > 60 ? go.x / gl : dirX, fz = gl > 60 ? go.z / gl : dirZ; let front = R1 + Math.hypot(ex, ez); // front: 進む先で、まだ街ができていない一番近い所までの距離
+    const R0 = 1150 * this.quality, R1 = (3000 + Math.min(1500, alt * 2)) * (this.far || this.quality), s = k / 65536, gx = Math.floor(mx * 65536), gy = Math.floor(my * 65536), r = Math.ceil(R1 / s), eye = this.eye || cam, ex = cam.x - eye.x, ez = cam.z - eye.z, go = this.go, gl = go ? Math.hypot(go.x, go.z) : 0, fast = Math.min(1, gl / 600), fx = gl > 60 ? go.x / gl : dirX, fz = gl > 60 ? go.z / gl : dirZ; let front = R1 + Math.hypot(ex, ez); // front: 進む先で、まだ街ができていない一番近い所までの距離
     for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
       const x = gx + i, y = gy + j, wx = (x + .5) / 65536, wz = (y + .5) / 65536, X = (wx - this.ox) * k - cam.x, Z = (wz - this.oy) * k - cam.z, d = Math.hypot(X, Z) - s * .5; if (d > R1 || y < 0 || y > 65535) continue;
       const lv = d < R0 && alt < 1800 ? 1 : 0, key = y * 65536 + x, c = this.cells.get(key); if (c) { c.used = now; c.d = d; } if ((!c || c.busy) && gl > 20) { const a = X + ex, b = Z + ez, l = Math.hypot(a, b); if (l < front && (a * go.x + b * go.z) > l * gl * .8) front = l; }
@@ -119,7 +120,7 @@ export class World {
   }
   async reqTile(w, { z, x, y, key }) {
     const t = { z, x, y, busy: true, used: this.frame }, ep = this.epoch; this.tiles.set(key, t); const n = 2 ** z; let r;
-    try { r = await this.pool.call(w, { op: 'ground', z, x: ((x % n) + n) % n, y, k: this.k, res: z >= 16 ? 1024 : 512 }); } catch (e) { console.warn('ground', z, x, y, e.message); setTimeout(() => { if (this.tiles.get(key) === t) this.tiles.delete(key); }, 4000); return; }
+    try { r = await this.pool.call(w, { op: 'ground', z, x: ((x % n) + n) % n, y, k: this.k, res: z >= 16 ? FIX.ground : 512 }); } catch (e) { console.warn('ground', z, x, y, e.message); setTimeout(() => { if (this.tiles.get(key) === t) this.tiles.delete(key); }, 4000); return; }
     if (ep !== this.epoch) { r.bmp.close(); r.gl.close(); return; }
     this.install.push(() => {
       if (ep !== this.epoch) return; t.busy = false; t.hs = r.hs; t.bed = r.bed; t.wm = r.wm; const g = new THREE.BufferGeometry(); g.setIndex(gIdx);

@@ -1,12 +1,12 @@
 import * as THREE from '../vendor/three.module.min.js';
 
 export const U = { // 全マテリアル共有のユニフォーム
-  uSun: { value: new THREE.Vector3(0, 1, 0) }, uTime: { value: 0 }, uNight: { value: 0 }, uCloud: { value: .48 },
+  uSun: { value: new THREE.Vector3(0, 1, 0) }, uTime: { value: 0 }, uNight: { value: 0 }, uCity: { value: 0 }, uCloud: { value: .48 },
   uFog: { value: 1 / 15000 }, uSnow: { value: 3000 }, uFlashP: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 1)) }, uFlashC: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
   uBurn: { value: new THREE.Vector4() }, uGround: { value: 0 }, uUnder: { value: 0 }, uSurf: { value: 0 }, uIn: { value: new THREE.Vector3() }, uInP: { value: new THREE.Vector4() } // uIn: 室内の明かり、uInP: その中心と半径。 uSurf: いる水面の高さ、 uUnder: 海中にいるときのカメラの深さ
 };
 export const COMMON = /* glsl */`
-uniform vec3 uSun; uniform float uTime,uNight,uFog,uSnow,uCloud,uGround,uUnder,uSurf;
+uniform vec3 uSun; uniform float uTime,uNight,uCity,uFog,uSnow,uCloud,uGround,uUnder,uSurf;
 float h12(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h12(i),h12(i+vec2(1,0)),f.x),mix(h12(i+vec2(0,1)),h12(i+vec2(1,1)),f.x),f.y); }
 vec3 skyCol(vec3 d){
@@ -69,6 +69,8 @@ export const buildingMat = patch(new THREE.MeshLambertMaterial({ side: THREE.Dou
       else { base*=.80+.3*n; if(sty>8.5){ vec2 b=vec2(vU.x/5.2,(vU.y-1.6)/7.), f=fract(b), w=fwidth(b)*.7+.01; float hw=.13, ar=bx(f.x,.5-hw,.5+hw,w.x)*bx(f.y,.12,.66,w.y), rd=1.-smoothstep(hw,hw+w.x*1.5,length(vec2(f.x-.5,max(0.,(f.y-.6))*1.35))); float o=max(ar,rd*step(.6,f.y))*step(0.,b.y); o=mix(o,.18,1.-fa); base=mix(base,vec3(.03,.035,.045),o*.9); emi+=o*vec3(1.,.66,.34)*uNight*.38*(.35+.65*h12(vec2(floor(vU.x/21.),seed*13.))); } emi+=base*vec3(1.,.66,.36)*uNight*.16*smoothstep(26.,0.,vU.y); }
     }
     if(sty<3.5){
+      if(uCity>0.&&uNight>.01&&sty>.5&&vU.y>6.){ // 看板の街：高い建物の一部に、縦に流れる電飾をともす
+        float k=h12(vec2(seed*61.,3.)), on=step(k,uCity*.55), sp=mix(3.,9.,h12(vec2(seed*19.,7.))), x=abs(fract(vU.x/sp)-.5)*sp, aa=fwidth(vU.x)*1.2, ln=mix(1.-smoothstep(.12,.12+aa,x),.24/sp,smoothstep(.8,2.5,aa)); vec3 lc=.5+.5*cos(6.283*(h12(vec2(seed*23.,1.))+vU.y*.004+vec3(0.,.38,.62))); lc=mix(lc*lc,vec3(1.,.72,.38),step(.6,h12(vec2(seed*41.,2.)))); emi+=on*ln*lc*uNight*(.35+.65*smoothstep(.2,.7,fract(vU.y*.012-uTime*.09+k*7.))); }
       float fh=sty>1.5&&sty<2.5?3.9:3.3, bw=sty<.5?mix(2.3,3.6,seed):sty<1.5?mix(3.,6.,seed):sty<2.5?1.7:6., fc=sty<1.5?floor(vI.w+.5):0.;
       if(fc>9.5){ bw=fc<10.5?mix(2.8,3.8,seed):fc<11.5?mix(3.2,4.4,seed):mix(2.4,3.2,seed); } else if(fc>.5&&fc<8.5){ bw=fc<3.5?mix(2.2,2.8,seed):fc<4.5?mix(3.2,5.,seed):fc<6.5?mix(2.8,3.6,seed):fc<7.5?3.1:mix(2.8,4.2,seed); if(fc>6.5&&fc<7.5) fh=2.9; }
       vec4 qz=vec4(0.); if(fc>12.5){ float sv=.92+.16*seed; if(fc<24.5){if(fc<18.5){if(fc<15.5){if(fc<13.5){qz=vec4(0.3,0.7,0.1,0.82),bw=2.6*sv,fh=3.4;}else{if(fc<14.5){qz=vec4(0.3,0.7,0.22,0.8),bw=2.5*sv,fh=3.2;}else{qz=vec4(0.33,0.67,0.16,0.76),bw=2.9*sv,fh=3.6;}}}else{if(fc<16.5){qz=vec4(0.32,0.68,0.2,0.86),bw=2.7*sv,fh=3.5;}else{if(fc<17.5){qz=vec4(0.34,0.66,0.32,0.74),bw=3.0*sv,fh=3.3;}else{qz=vec4(0.08,0.92,0.28,0.74),bw=2.7*sv,fh=3.0;}}}}else{if(fc<21.5){if(fc<19.5){qz=vec4(0.14,0.86,0.34,0.84),bw=3.3*sv,fh=3.0;}else{if(fc<20.5){qz=vec4(0.18,0.82,0.14,0.74),bw=1.6*sv,fh=3.9;}else{qz=vec4(0.14,0.86,0.3,0.82),bw=2.5*sv,fh=2.95;}}}else{if(fc<22.5){qz=vec4(0.12,0.88,0.32,0.84),bw=3.2*sv,fh=2.9;}else{if(fc<23.5){qz=vec4(0.3,0.7,0.12,0.8),bw=2.6*sv,fh=3.4;}else{qz=vec4(0.4,0.6,0.34,0.68),bw=3.4*sv,fh=3.2;}}}}}else{if(fc<30.5){if(fc<27.5){if(fc<25.5){qz=vec4(0.32,0.68,0.3,0.76),bw=2.6*sv,fh=3.0;}else{if(fc<26.5){qz=vec4(0.28,0.72,0.3,0.8),bw=2.8*sv,fh=2.8;}else{qz=vec4(0.34,0.66,0.26,0.72),bw=2.6*sv,fh=3.2;}}}else{if(fc<28.5){qz=vec4(0.05,0.95,0.16,0.95),bw=3.0*sv,fh=3.1;}else{if(fc<29.5){qz=vec4(0.3,0.7,0.2,0.76),bw=2.4*sv,fh=3.5;}else{qz=vec4(0.36,0.64,0.34,0.72),bw=2.4*sv,fh=2.7;}}}}else{if(fc<33.5){if(fc<31.5){qz=vec4(0.3,0.7,0.32,0.76),bw=3.4*sv,fh=3.0;}else{if(fc<32.5){qz=vec4(0.33,0.67,0.24,0.72),bw=2.3*sv,fh=2.7;}else{qz=vec4(0.1,0.9,0.34,0.76),bw=3.2*sv,fh=3.3;}}}else{if(fc<35.5){if(fc<34.5){qz=vec4(0.31,0.69,0.26,0.8),bw=2.7*sv,fh=3.0;}else{qz=vec4(0.41,0.59,0.44,0.66),bw=3.4*sv,fh=3.3;}}else{if(fc<36.5){qz=vec4(0.12,0.88,0.34,0.8),bw=3.0*sv,fh=3.5;}else{qz=vec4(0.05,0.95,0.34,0.95),bw=1.7*sv,fh=3.7;}}}}} } // 国ごとの型の窓割り
@@ -214,7 +216,7 @@ export function groundMat(map, glow, uni) {
       c=mix(c,vec3(.0),water);
     }
     vec2 lp=vWP.xz/26.; float spot=exp(-dot(fract(lp)-.5,fract(lp)-.5)*9.); 
-    emi+=(1.-water)*gl*uNight*vec3(1.,.55,.22)*(dist<2500.?mix(.24+.75*spot*spot,.6,smoothstep(700.,2500.,dist)):.6)*(.35+c*4.);
+    emi+=(1.-water)*gl*uNight*mix(vec3(1.,.55,.22),vec3(.40,.33,.30),min(1.,uCity*3.))*(dist<2500.?mix(.24+.75*spot*spot,.6,smoothstep(700.,2500.,dist)):.6)*(.35+c*4.);
     diffuseColor.rgb=c; totalEmissiveRadiance+=emi;
     if(!gl_FrontFacing){ diffuseColor.rgb=vec3(.06,.046,.035); totalEmissiveRadiance=vec3(0.); } // 裏側は暗く塗りつぶす
     }`
