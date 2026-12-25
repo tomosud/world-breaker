@@ -63,7 +63,8 @@ export class Events {
   /* ---------- 斜面を走る塊：0 雪崩 1 火砕流 2 鉄砲水 ---------- */
   surge(k, L, W, st = 12) { if (this.S.length > 1 || L.length < 6) return false; this.S.push({ k, L, W, st, d: 0, v: k === 2 ? 14 : 9, t: 0, tick: 0, len: (L.length - 1) * st, end: 0, B: Array.from({ length: NS / 2 | 0 }, () => ({ u: J(2), lag: R() * R() * 95, s: .55 + R() * .8, r: R() * 6, w: 1 + R() * 2.5, q: R() })) }); return true; }
   avalanche(p, r) { // 当たった所の少し上から崩れ落ちる
-    const w = this.w; let { x, z } = p; for (let i = 0; i < 9; i++) { const e = 14, gx = w.heightAt(x + e, z) - w.heightAt(x - e, z), gz = w.heightAt(x, z + e) - w.heightAt(x, z - e), l = Math.hypot(gx, gz); if (l < e) break; x += gx / l * 14; z += gz / l * 14; } const L = this.descend(x, z, 1900); if (L.length < 9 || L[0].y - L[Math.min(L.length - 1, 14)].y < 38 || !this.surge(0, L, 20 + r * .7)) return false; const d = p.distanceTo(w.eye); this.c.log('雪崩', 2, 0); this.c.audio.groan(d); this.c.audio.mega(d + 700); return true;
+    const w = this.w, ok = L => L.length > 8 && L[0].y - L[Math.min(L.length - 1, 14)].y > 38; let { x, z } = p; for (let i = 0; i < 9; i++) { const e = 14, gx = w.heightAt(x + e, z) - w.heightAt(x - e, z), gz = w.heightAt(x, z + e) - w.heightAt(x, z - e), l = Math.hypot(gx, gz); if (l < e) break; x += gx / l * 14; z += gz / l * 14; }
+    let L = this.descend(x, z, 1900); if (!ok(L)) L = this.descend(p.x, p.z, 1900); for (let i = 0; i < 10 && !ok(L); i++) { const a = i * 2.4, d = 45 + i * 11; L = this.descend(p.x + Math.cos(a) * d, p.z + Math.sin(a) * d, 1900); } /* 尾根のくぼみで止まるときは、まわりの斜面から探す */ if (!ok(L) || !this.surge(0, L, 20 + r * .7)) return false; const d = p.distanceTo(w.eye); this.c.log('雪崩', 2, 0); this.c.audio.groan(d); this.c.audio.mega(d + 700); return true;
   }
   flood(o, r) { const L = this.descend(o.mx, o.mz, 1500); if (this.surge(2, L, 16 + r * .4)) this.c.log('鉄砲水', 1, 0); }
   surges(dt, P) {

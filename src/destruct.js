@@ -97,7 +97,7 @@ export class Broken {
     return buildGeo(mb.out());
   }
   remesh() {
-    this.dirty = false; const g = this.geo(this.alive, true); if (!this.mesh) { this.mesh = new THREE.Mesh(g, buildingMat); this.mesh.position.set(this.ox, 0, this.oz); this.mesh.castShadow = this.mesh.receiveShadow = true; this.w.scene.add(this.mesh); } else { this.mesh.geometry.dispose(); this.mesh.geometry = g; }
+    this.dirty = false; const g = this.geo(this.alive, true); if (!this.mesh) { this.mesh = new THREE.Mesh(g, buildingMat); this.mesh.position.set(this.ox, 0, this.oz); this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.updateMatrix(); this.mesh.matrixAutoUpdate = false; this.w.scene.add(this.mesh); } else { this.mesh.geometry.dispose(); this.mesh.geometry = g; }
     this.mesh.visible = g.index.count > 0;
   }
   colAt(x, z) { const a = x * this.cs + z * this.sn - this.a0, b = -x * this.sn + z * this.cs - this.b0, i = Math.floor(a / this.sa), j = Math.floor(b / this.sb); return i < 0 || j < 0 || i >= this.nx || j >= this.nz ? null : this.cols[j * this.nx + i]; }
@@ -271,10 +271,10 @@ export class Destruction {
       if (!B.gas && B.style < 4 && !B.sk && this.gas.length < 3) { B.gas = 1; if (Math.random() < .035) { const j = Math.floor(Math.random() * out.length / 2) * 2, c = out[j]; this.gas.push({ t: .5 + Math.random() * 1.4, B, x: B.ox + c.cx, y: B.base + (out[j + 1] + .5) * B.lh, z: B.oz + c.cz, r: Math.min(26, 9 + B.S * 1.3) }); } } // まれに屋内で誘爆
     } }
     this.gas = this.gas.filter(g => { if ((g.t -= dt) > 0) return true; this.onGas(g, g.r); return false; });
-    for (const B of this.check) { if (performance.now() - t0 > 8 && n) break; n++; this.check.delete(B); this.above(B); if (!B.left) continue; for (const L of B.unsupported()) { if (L.length < 4) { const g = []; for (const q of L) { B.alive[q] = 0; g.push(B.list[q / B.nl | 0], q % B.nl); } B.left -= L.length; B.dirty = true; this.debris(B, g, B.ox + B.cx, B.y1 + 20, B.oz + B.cz, .25); } else { this.fall.push(new Falling(B, L)); if (L.length > 60) this.audio.groan(Math.hypot(B.ox + B.cx - this.w.eye.x, B.oz + B.cz - this.w.eye.z)); } this.dirty.add(B); } }
+    for (const B of this.check) { if (performance.now() - t0 > 6 && n) break; n++; this.check.delete(B); this.above(B); if (!B.left) continue; for (const L of B.unsupported()) { if (L.length < 4) { const g = []; for (const q of L) { B.alive[q] = 0; g.push(B.list[q / B.nl | 0], q % B.nl); } B.left -= L.length; B.dirty = true; this.debris(B, g, B.ox + B.cx, B.y1 + 20, B.oz + B.cz, .25); } else { this.fall.push(new Falling(B, L)); if (L.length > 60) this.audio.groan(Math.hypot(B.ox + B.cx - this.w.eye.x, B.oz + B.cz - this.w.eye.z)); } this.dirty.add(B); } }
     this.fall = this.fall.filter(f => { if (f.step(Math.min(dt, .05), this)) { if (f.B.dirty) this.dirty.add(f.B); return true; } f.end(); this.dirty.add(f.B); this.check.add(f.B); return false; });
-    let fn = 0; if (this.fall.length) { const T = performance.now(); for (const f of this.fall.filter(f => f.dirty && T - f.at > Math.max(50, f.ms * 8)).sort((a, b) => a.at - b.at)) { if (fn && performance.now() - t0 > 7) break; fn++; f.split(this); if (f.n > 0) f.build(); } if (this.born.length) { this.fall.push(...this.born); this.born.length = 0; } } // 作り直しは 1 フレームの持ち時間内だけ
-    for (const B of this.dirty) { if (performance.now() - t0 > 13) break; this.dirty.delete(B); if (B.dirty) B.remesh(); }
+    let fn = 0; if (this.fall.length) { const T = performance.now(); for (const f of this.fall.filter(f => f.dirty && T - f.at > Math.max(50, f.ms * 8)).sort((a, b) => a.at - b.at)) { if (fn && performance.now() - t0 > 6) break; fn++; f.split(this); if (f.n > 0) f.build(); } if (this.born.length) { this.fall.push(...this.born); this.born.length = 0; } } // 作り直しは 1 フレームの持ち時間内だけ
+    { const T = performance.now(); let dn = 0; for (const B of this.dirty) { if (dn && performance.now() - t0 > 7) break; if (B.dirty && T < (B.next || 0)) continue; this.dirty.delete(B); if (B.dirty) { dn++; B.remesh(); const e = performance.now(); B.next = e + Math.min(160, Math.max(45, (e - T) * 8)); } } } /* 続けて撃たれている建物は、重い物ほど間隔をあけて作り直す */
     if (this.w.broken.size > 700) { let o = null; for (const b of this.w.broken.values()) if (b.mesh && !this.fall.some(f => f.B === b) && (!o || b.used < o.used)) o = b; if (o && o.used < this.time - 20) { o.alive.fill(0); o.left = 0; o.dispose(); } }
     this.stepDebris(dt);
   }

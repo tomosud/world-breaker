@@ -258,11 +258,14 @@ async function water(V, z, x, y, k, sea, hs) {
   for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) { const n = j * M + i, u = i / N * WM, v = j / N * WM; if (!cov(u, v, 3)) { bed[n] = hs[n] - .2; continue; } const X = a0 + i / N * Q, Y = b0 + j / N * Q, w = Math.sin(X * 2.1 + Math.sin(Y * 1.3) * 2) * Math.sin(Y * 1.7 + 1) * 1.6 + Math.sin(X * 7.3 + Y * 3.1) * Math.sin(Y * 8.9 - X * 2.2) * .9, c = cov(u, v, far), t = Math.max(0, (c - .45) / .55), deep = (sea && sea[n * 4] > 128 ? Math.max(-H(X, Y), 7) : 6.5) + w; bed[n] = hs[n] - (2.6 + Math.max(0, deep - 2.6) * t * t); }
   return [bed, wm];
 }
+// 地面の絵の色から 0 舗装など 1 水 2 緑 3 砂や土 を決める（128×128）。画面側で読み戻すと 60 ミリ秒ほど止まるので、ここで済ませる
+function kinds(c) { const [, q] = ctxOf('mask', 128); q.setTransform(1, 0, 0, 1, 0, 0); q.drawImage(c, 0, 0, 128, 128); const d = q.getImageData(0, 0, 128, 128).data, o = new Uint8Array(16384), l = LIN; for (let i = 0; i < 16384; i++) { const r = l[d[i * 4]], g = l[d[i * 4 + 1]], b = l[d[i * 4 + 2]]; o[i] = b - Math.max(r, g) * 1.25 > .25 ? 1 : g > r * 1.12 && g > b * 1.25 ? 2 : r > b * 1.45 && r > .1 ? 3 : 0; } return o; }
+const LIN = Float64Array.from({ length: 256 }, (_, v) => (v / 255) ** 2.2);
 async function ground({ z, x, y, k, res }) {
   const [zs, xs, ys] = source(z, x, y), dz = Math.min(12, Math.max(0, z - 2)), sc = 256 * 2 ** (dz - z);
   const X0 = x * sc - .5, Y0 = y * sc - .5;
   const [V, H] = await Promise.all([vector(zs, xs, ys), ready(dz, X0 - 8, Y0 - 8, X0 + sc + 8, Y0 + sc + 8)]);
-  const [c, g] = ctxOf('main', res); paint(g, res, z, x, y, V, k); const bmp = c.transferToImageBitmap();
+  const [c, g] = ctxOf('main', res); paint(g, res, z, x, y, V, k); const wet = z >= 12 ? kinds(c) : null, bmp = c.transferToImageBitmap();
   const [c2, g2] = ctxOf('glow', 256); glow(g2, 256, z, x, y, V, k); const gl = c2.transferToImageBitmap();
   // 海の高さを 0 に揃える
   let sea = null; const oc = (V.water || []).filter(f => f.p.class === 'ocean');
@@ -293,7 +296,7 @@ async function ground({ z, x, y, k, res }) {
     for (let a = 0; a < 4; a++) nor[q * 4 + a] = nor[n * 4 + a]; uv[q * 2] = uv[n * 2]; uv[q * 2 + 1] = uv[n * 2 + 1]; q++;
   }
   const [bed, wm] = await water(V, z, x, y, k, sea, hs);
-  return [{ bmp, gl, hs, bed, wm, pos, nor, uv, places: z >= 10 ? places(V, zs, xs, ys) : [] }, [...(bed ? [bed.buffer, wm.buffer] : []), bmp, gl, hs.buffer, pos.buffer, nor.buffer, uv.buffer]];
+  return [{ bmp, gl, hs, bed, wm, wet, pos, nor, uv, places: z >= 10 ? places(V, zs, xs, ys) : [] }, [...(bed ? [bed.buffer, wm.buffer] : []), ...(wet ? [wet.buffer] : []), bmp, gl, hs.buffer, pos.buffer, nor.buffer, uv.buffer]];
 }
 function places(V, z, x, y) {
   const n = 2 ** z, o = [];

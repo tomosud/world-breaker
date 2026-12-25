@@ -44,7 +44,7 @@
 ## 動かす
 
 ```bash
-python3 -m http.server 8765
+python3 tools/serve.py
 ```
 
 `http://localhost:8765` を開きます。GitHub Pages では、リポジトリの Settings → Pages で `main` ブランチの `/ (root)` を選ぶだけで動きます。
