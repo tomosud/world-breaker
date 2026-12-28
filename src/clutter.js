@@ -1,4 +1,5 @@
 // 足元の街を埋める大量の小物と看板。20m 四方ごとに、建物の壁・道端・空き地から置き場所を決める。遠ざかると縮んで消える
+import { ready as weReady, rel } from './wealth.js';
 import { PULL, tug } from './pull.js';
 import * as THREE from '../vendor/three.module.min.js';
 import { G, propMat } from './kit.js';
@@ -28,6 +29,8 @@ const F = {
   cy: { pal: 'eu', h: 6, v: 1, stack: 1, wall: '室外機2 花箱1 旗1 皿アンテナ1', shop: '果物台2 花屋台3 棚2 段ボール1 人2 椅子1 樽1', home: '柵4 切り株1 鉢植え2 猫.8 椅子1', road: '人2 露店1 花屋台1 猫.4', str: '電線3', field: '鳩.8 切り株.15 きのこ.3', folk: '人' }
 };
 const FK = { ja: 'ja', ko: 'ko', zh: 'zh', chs: 'zh', tw: 'zh', mon: 'cy', cas: 'cy', th: 'sea', vi: 'sea', ms: 'sea', ph: 'sea', pac: 'sea', in: 'in', bd: 'in', ins: 'in', him: 'in', ar: 'ar', gulf: 'ar', lev: 'ar', egy: 'ar', mgr: 'ar', yem: 'ar', per: 'ar', sahel: 'af', wafr: 'af', eafr: 'af', safr: 'af', mex: 'la', col: 'la', bra: 'la', car: 'la', arg: 'la', hot: 'la', and: 'and', it: 'med', es: 'med', pt: 'med', el: 'med', he: 'med', tr: 'ar', fr: 'eu', de: 'eu', nl: 'eu', alp: 'eu', pl: 'eu', bri: 'eu', bal: 'eu', balt: 'eu', no: 'north', ice: 'north', cool: 'north', gb: 'gb', sco: 'gb', ire: 'gb', us: 'us', usne: 'us', uss: 'us', ussw: 'us', can: 'us', que: 'eu', aus: 'aus', nz: 'aus', cy: 'cy', ka: 'cy' };
+const MORE = /大鉢|花|日傘|絵はがき|卓|電球|柵/, LESS = /露店|手押し車|洗濯物|段ボール|電線|水甕車/; // 街の手入れの差で、並ぶ物の割合を少し動かす。総量は変えない
+const tilt = (f, e) => { if (Math.abs(e) < .08) return f; const o = { ...f }; for (const n of ['wall', 'shop', 'home', 'road', 'str']) { let p = 0, t = 0; const q = f[n].o.map(([c, K]) => { const w = (c - p) * (MORE.test(K.id) ? 1 + e * .75 : LESS.test(K.id) ? 1 - e * .6 : 1); p = c; return [t += w, K]; }), k = f[n].t / (t || 1); o[n] = { o: q.map(([c, K]) => [c * k, K]), t: f[n].t }; } return o; };
 const parse = s => { let t = 0; const o = []; for (const q of s.split(' ')) { const [, n, w] = q.match(/^(\D+)([\d.]+)$/); if (!+w || !G[n]) continue; t += +w; o.push([t, G[n]]); } return { o, t }; };
 for (const k in F) { const f = F[k]; f.id = k; for (const n of ['wall', 'shop', 'home', 'road', 'str', 'field']) f[n] = parse(f[n]); }
 export const famOf = async (lat, lon) => { await ready; const r = regionAt(lat, lon) || ['', '', 'cool'], f = F[FK[r[2]] || 'us'], c = climate(lat, lon); return { f, cc: r[0], k: r[2], lang: langOf(r[0], r[1], r[2]), dry: c.dry, cold: c.cold }; };
@@ -48,7 +51,7 @@ export const SG = { h: { id: '横看板', n: 900, sign: 1, mat: signMat, g: box(
 
 export class Clutter {
   constructor(w, fx, audio, TR) { this.w = w; this.fx = fx; this.audio = audio; this.TR = TR; this.B = new Batch(w.scene); this.cells = new Map(); this.dyn = []; this.cost = () => { }; this.rad = 110; this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'); this.a = new THREE.Vector3(); this.b = new THREE.Vector3(); this.tok = 0; this.reset(); }
-  reset(lat, lon) { this.cells.clear(); this.dyn.length = 0; this.B.clear(); this.C = null; this.dirty = false; this.ct = 0; this.rt = 0; this.sx = this.sz = 1e9; this.look ||= { x: 0, z: -1 }; this.vx = this.vz = 0; this.ex = this.ez = 1e9; const t = ++this.tok; if (lat !== undefined) famOf(lat, lon).then(c => { if (t === this.tok) this.C = c; }); }
+  reset(lat, lon) { this.cells.clear(); this.dyn.length = 0; this.B.clear(); this.C = null; this.dirty = false; this.ct = 0; this.rt = 0; this.sx = this.sz = 1e9; this.look ||= { x: 0, z: -1 }; this.vx = this.vz = 0; this.ex = this.ez = 1e9; const t = ++this.tok; if (lat !== undefined) Promise.all([famOf(lat, lon), weReady]).then(([c]) => { if (t === this.tok) this.C = { ...c, f: tilt(c.f, rel(lat, lon)) }; }); }
   signs(P) { // 近くに実在する店の名前を看板に混ぜる
     this.sx = P.x; this.sz = P.z; const L = []; for (const c of this.w.cellsIn(P.x, P.z, 250)) for (const p of c.pois || []) { const n = p.l || p.n; if (n && !L.includes(n)) L.push(n); } for (let i = L.length - 1; i > 0; i--) { const j = R() * (i + 1) | 0; [L[i], L[j]] = [L[j], L[i]]; } paint(this.C.lang, this.C.f.pal, L.slice(0, 40)); }
   make(cx, cz) {

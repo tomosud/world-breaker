@@ -19,6 +19,12 @@
 - 街灯、自販機、自転車、屋台などの小物が毎回ランダムに並び、まれに大爆発する物が混ざります
 - 道や建物のまわりに、看板、屋台、鉢植え、室外機、洗濯物、人などを近くだけ大量に並べます（約 100 種、街なかで 2,500〜11,000 個）。世界を 16 の地域に分けて顔ぶれと言葉を変え、看板には実在の近くの店名も混ざります。離れると消えます
 - 窓の奥に見える部屋は、地域（障子と畳、タイルの腰壁、土壁と敷物など）、事務所、田舎の木の家で柄が変わります
+- 同じ国の中でも、統計をもとに、壁の塗りの新しさ、街路樹、車、並ぶ物の割合が少しずつ変わります（おおよその値で、画面には数字を出しません）
+- 有名な建造物 58 か所は専用の形で立ち、壊せます。看板の多い街 69 か所は、夜にネオンと大きな看板が灯ります
+- 滝、火山、間欠泉、温泉、岩のアーチが世界で約 2 万か所。撃つと、噴火、雪崩、鉄砲水、山火事が起きます。寒い土地の夜にはオーロラが出ます
+- 旅のノート：見つけた名所や土地の物が、短い説明つきで残ります
+- 地平線から来る巨大な生き物 7 種と、発射場や油田などの施設 11 種があります
+- スマホでも縦画面で遊べます（左の親指で移動、画面をタップで攻撃）
 - 建物の入口に歩いて入ると、中の部屋に入れます。住まい、食堂、店、事務所、倉庫などを、店の種類・広さ・地域に合わせてその場で作ります。入ってきた入口から外へ出られ、壁にぶつかれば壊しても出られます。外からも、入口以外の壁を破って中へ入れます（実際の間取りではありません）
 - 地表の近くでは武器の範囲を抑え、壊れるところが見えるようにしています。高い所から撃つと元の威力です
 - 同じ場所で壊し続けていると、戦車、攻撃ヘリ、戦闘機の編隊（3〜5機）が順にやってきます。砲弾やミサイルは建物も壊します。当たっても傷は負いませんが、吹き飛ばされて少しの間うまく動けません。どれも倒せて、離れれば追ってきません
@@ -78,6 +84,13 @@ python3 tools/serve.py
 | `src/clutter.js`・`src/kit.js`・`src/signs.js` | 近くの小物・看板の配置、形、文字 |
 | `src/room.js` | 建物の入口と室内 |
 | `src/culture.js` | 地域の特色の推定と、棟ごとの見た目の決定 |
+| `src/wealth.js`・`src/wealth.bin.gz` | 国の中の経済差の表 |
+| `src/monuments.js`・`src/sites.js` | 有名な建造物 |
+| `src/neon.js`・`src/cities.js` | 看板の多い街 |
+| `src/nature.js`・`src/nature/` | 滝や火山などの自然と災害 |
+| `src/titans.js`・`src/titans/` | 巨大な生き物と施設 |
+| `src/notes.js` | 旅のノート |
+| `src/tier.js`・`src/touch.js` | 端末ごとの軽さの設定、スマホの操作 |
 | `src/world.js` | 地形 LOD、読み込み、当たり判定 |
 | `src/destruct.js` | 建物の分解・支持判定・崩落・破片 |
 | `src/shaders.js` | 空、建物、地面、水、ポストエフェクト |
@@ -98,6 +111,9 @@ python3 tools/serve.py
 - 国の人口と面積：[World Bank](https://data.worldbank.org/)（CC BY 4.0）、街の人口：Wikidata、為替：[Rates By Exchange Rate API](https://www.exchangerate-api.com)（2026-12-24 時点の固定値）
 - 広告と建物の写真の検索：[Openverse](https://openverse.org/)（1 日の回数に上限があるため、超えたら Wikimedia Commons）
 - 気候の平年値：NOAA PSL の [CPC Global Unified](https://psl.noaa.gov/data/gridded/data.cpc.globalprecip.html) 降水量・気温（1991–2020）
+- 国の中の経済差（`src/wealth.bin.gz`、下の統計を加工した概算値）：Kummu ほか 2025 の 1 人あたり GDP（[doi:10.5281/zenodo.18429133](https://doi.org/10.5281/zenodo.18429133)、CC BY 4.0）、[米国勢調査局 ACS](https://www.census.gov/programs-surveys/acs) 2019–23、「市町村税課税状況等の調」（総務省、令和 6 年度、[元データ](https://www.soumu.go.jp/main_sosiki/jichi_zeisei/czaisei/czaisei_seido/xls/J51-24-b.xlsx)）を加工して作成、位置は Wikidata（CC0）
+- 有名な建造物の形：[3D Model Repository](https://3dmr.eu/)（CC0、ysimonx / SolidCraft）を軽く作り直した物。元データは USGS 3DEP（パブリックドメイン）、IGN LiDAR HD / RGE ALTI（[Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/)）、© OpenStreetMap contributors（ODbL）。一部は自作
+- 滝・火山・温泉・間欠泉・岩のアーチの位置：[Wikidata](https://www.wikidata.org/)（CC0）
 - 標高：[Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)（AWS Open Data）
 - 地名検索：[Nominatim](https://nominatim.org/)
 - [three.js](https://threejs.org/)（MIT）、[earcut](https://github.com/mapbox/earcut)（ISC）— `vendor/` に同梱

@@ -443,7 +443,7 @@ async function roads({ x, y, k }) { // 車と歩行者が通る線（z14 タイ�
   const I = Float32Array.from(info), P = Float32Array.from(pts); return [{ info: I, pts: P }, [I.buffer, P.buffer]];
 }
 const mb = new MeshBuf(60000, 120000), r8 = r => r.length > 8 && r.length <= 28;
-async function cell({ x, y, k, level, d = 0, fast }) { // z16 セル
+async function cell({ x, y, k, level, d = 0, fast, we = 0 }) { // z16 セル
   const xs = x >> 2, ys = y >> 2, dz = 12, sc = 256 / 16, X0 = x * sc - .5, Y0 = y * sc - .5;
   const V = await vector(14, xs, ys); const hasOcean = (V.water || []).some(f => f.p.class === 'ocean');
   const all = buildings(V, 14, k, xs, ys), id = (x & 3) + 4 * (y & 3), L = all.filter(b => b.cell === id && (level || b.big)); L.sort((a, b) => b.big - a.big);
@@ -459,13 +459,13 @@ async function cell({ x, y, k, level, d = 0, fast }) { // z16 セル
     if (b.br) { const a = H(b.br[0], b.br[1]), c = H(b.br[2], b.br[3]); const g = H(cx, cz); gy = Math.max(g, a + (c - a) * b.t); if (b.pil) lo = g; else lo = gy; if (hasOcean && b.pil) lo -= 30; }
     else { gy = H(cx, cz); const st = Math.max(2, Math.ceil(nn / 6) * 2); for (let i = 0; i < out.length; i += st) lo = Math.min(lo, H(out[i], out[i + 1])); }
     const lk0 = !b.br && !b.lm ? look(cu, b) : null, y0 = b.mh ? gy + b.mh : Math.min(lo, gy) - 1.5, y1 = gy + b.h, seed = Math.floor(b.q * 255), h2 = hash(b.n, 7), h3 = hash(b.n, 13), ht = b.h - b.mh * 0;
-    let style, C, RC, lk = null, fac = 0; mb.fac = 0; mb.trim = 255; const hk = i => hash(b.n, i, 41);
+    let style, C, RC, lk = null, fac = 0; const wk = we * (.55 + .45 * hash(b.n, 77)); mb.fac = 0; mb.trim = 255; const hk = i => hash(b.n, i, 41);
     if (b.br) { style = 4; C = [168, 166, 160]; RC = [92, 93, 96]; }
     else if (b.lm) { style = b.lm === 1 ? 5 : 2; C = b.rgb; RC = b.rgb.map(v => v * .8); }
     else {
       lk = lk0; style = lk.T ? (lk.T.f === 37 ? 1 : 0) : b.h > 22 && hash(b.n, 23) < lk.res ? 0 : b.h > 55 ? (h2 < .55 ? 2 : 1) : b.h > 22 ? (h2 < .3 ? 1 : h2 < .4 ? 2 : 0) : b.ar > (lk.up >= 17 ? 6000 : 1800) ? 3 : h2 < .12 && b.h > 10 ? 1 : 0;
       C = lk.T ? lk.w || cu.own[Math.floor(h3 * cu.own.length)].col : style === 2 || (style === 1 && h3 < .5) ? TOWER[Math.floor(h3 * TOWER.length)] : lk.w || cu.own[Math.floor(h3 * cu.own.length)].col; if (typeof C === 'string') C = soft(parseColor(C) || [205, 198, 186]);
-      const pc = b.col != null && parseColor(b.col); if (pc) C = soft(pc); else { const j = .92 + h2 * .16; C = C.map(v => Math.min(245, v * j)); } if (C[2] < C[1] * .72 && C[0] > C[1] * .9 && C[1] > C[0] * .82) C = [C[0], C[0] * .82, C[2]]; // 黄色は日陰で黄緑に転ぶので山吹寄りに
+      const pc = b.col != null && parseColor(b.col); if (pc) C = soft(pc); else { const j = .92 + h2 * .16; C = C.map(v => Math.min(245, v * j)); if (we) C = tend(C, wk); } if (C[2] < C[1] * .72 && C[0] > C[1] * .9 && C[1] > C[0] * .82) C = [C[0], C[0] * .82, C[2]]; // 黄色は日陰で黄緑に転ぶので山吹寄りに
       if (lk.T) { mb.trim = lk.a; } fac = lk.T ? lk.T.f : style === 0 ? (b.h < 12 && b.ar < 420 ? lk.lo : lk.mid) : style === 1 && lk.tw[0] > 3 && lk.u < .6 ? 9 : 0; RC = lk.T ? lk.r.map(v => Math.min(245, v * (.93 + h3 * .14))) : b.h < lk.up + 2 && b.ar < (lk.up >= 17 ? 1700 : 900) && lk.t !== 2 ? lk.r : b.h < 14 && b.ar < 500 ? mixc(lk.r, [165, 162, 156], .35) : mixc([150, 148, 144], [118, 120, 122], h2); { const m = Math.max(...RC); if (m < 74) RC = RC.map(v => v + 74 - m); } // 真っ黒な屋根は穴に見えるので少し持ち上げる
      
     }
@@ -522,10 +522,11 @@ async function cell({ x, y, k, level, d = 0, fast }) { // z16 セル
     }
     meta.set([b.n, gy, y0, topY, wx, wz, rad, i0, mb.ni - i0, rs, R.length, (C[0] << 16) | (C[1] << 8) | C[2], style, seed + shaped, b.ar, b.mh], bi * 16);
   }
-  const geo = mb.out(), trees = level ? plant(V, x, y, k, m, H, ox, oy, lat, lon) : new Float32Array(0), RI = Int32Array.from(ri), PT = Float32Array.from(pts);
+  const geo = mb.out(), trees = level ? plant(V, x, y, k, m, H, ox, oy, lat, lon, we) : new Float32Array(0), RI = Int32Array.from(ri), PT = Float32Array.from(pts);
   return [{ geo, meta, ri: RI, pts: PT, trees, pois: pois(V, k).filter(p => p.cell === id), tg: V._t === 1 }, [geo.pos.buffer, geo.nor.buffer, geo.col.buffer, geo.uv.buffer, geo.info.buffer, geo.idx.buffer, meta.buffer, RI.buffer, PT.buffer, trees.buffer]];
 }
-function plant(V, x, y, k, m, H, ox, oy, lat, lon) {
+const tend = (c, e) => { const g = (c[0] + c[1] + c[2]) / 3, k = Math.abs(e); return e < 0 ? c.map((v, i) => (v + (g * [1.02, .97, .88][i] - v) * .34 * k) * (1 - .13 * k)) : c.map(v => v + (Math.min(246, v * 1.12 + 10) - v) * .6 * k); }; // 塗り替えの間隔の差。古い塗装はくすみ、新しい塗装は明るい
+function plant(V, x, y, k, m, H, ox, oy, lat, lon, we = 0) {
   const { dry, cold } = climate(lat, lon), S = 112, [, c] = ctxOf('mask', S), w = 1 / m;
   c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#000'; c.fillRect(0, 0, S, S); view(c, S, 16, x, y, 14, x >> 2, y >> 2, 2); c.lineCap = 'round';
   for (const f of V.landcover || []) if (f.type === 3 && /wood|grass/.test(f.p.class)) { c.fillStyle = f.p.class === 'wood' ? '#a00' : '#180000'; pathOf(c, f, 1); c.fill(); }
@@ -535,7 +536,7 @@ function plant(V, x, y, k, m, H, ox, oy, lat, lon) {
   c.fillStyle = '#000'; c.strokeStyle = '#000'; c.lineWidth = 4 * w; c.beginPath(); for (const f of V.building || []) if (f.type === 3) for (let q = 0; q < f.g.length; q++) if (seen(f, q, 4 * w)) { const r = f.g[q]; c.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) c.lineTo(r[i], r[i + 1]); c.closePath(); } c.fill(); c.stroke(); // まとめて 1 回で塗る
   for (const f of V.water || []) if (f.type === 3) { pathOf(c, f, 1); c.fill(); }
   const d = c.getImageData(0, 0, S, S).data, st = 1024 / S, o = [];
-  const cand = []; for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const v = d[(j * S + i) * 4]; if (v > 8 && hash(i + x * S, j + y * S) < v / 400) cand.push(i, j); }
+  const cand = []; for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const v = d[(j * S + i) * 4]; if (v > 8 && hash(i + x * S, j + y * S) < v / 400 * (v > 60 && v < 110 ? 1 + we * .6 : 1)) cand.push(i, j); }
   const keep = Math.min(1, 480 / (cand.length / 2)) * (1 - dry * .55);
   for (let q = 0; q < cand.length; q += 2) {
     const i = cand[q], j = cand[q + 1]; if (hash(i, j, 5) > keep) continue; const tx = ox + (i + hash(i, j, 6)) * st, ty = oy + (j + hash(i, j, 7)) * st, h = H(tx, ty);

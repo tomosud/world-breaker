@@ -1,4 +1,5 @@
 // 道路データの上を走る車と、歩道を歩く人。爆発や倒壊が近づくと逃げ、巻き込まれると吹き飛ぶ
+import { ready as weReady, rel } from './wealth.js';
 import * as THREE from '../vendor/three.module.min.js';
 import { patch } from './shaders.js';
 import { PULL, tug } from './pull.js';
@@ -58,7 +59,7 @@ export class Traffic {
     for (const m of this.im) { m.instanceMatrix.array.fill(0); m.frustumCulled = false; m.castShadow = m.receiveShadow = true; m.count = 0; w.scene.add(m); }
     this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.q2 = new THREE.Quaternion(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'); this.a = new THREE.Vector3(); this.b = new THREE.Vector3(1, 1, 1);
   }
-  reset(lat, lon) { this.tiles.clear(); this.cars.length = this.men.length = this.boomQ.length = this.props.length = 0; this.gone.clear(); this.left = leftDrive(lat, lon); this.road = null; }
+  reset(lat, lon) { this.tiles.clear(); this.cars.length = this.men.length = this.boomQ.length = this.props.length = 0; this.gone.clear(); this.left = leftDrive(lat, lon); this.road = null; this.we = 0; const g = this.wt = (this.wt || 0) + 1; weReady.then(() => { if (g === this.wt) this.we = rel(lat, lon); }); }
   /* 道路の読み込み */
   load(x, z) {
     const w = this.w, n = 16384, mx = (w.ox + x / w.k) * n, my = (w.oy + z / w.k) * n, q = 450 / (w.k / n), ep = w.epoch, keep = new Set();
@@ -85,15 +86,16 @@ export class Traffic {
   }
   pickRoad(A, tot) { const v = R() * tot; let a = 0, b = A.length - 1; while (a < b) { const m = (a + b) >> 1; A[m][0] < v ? a = m + 1 : b = m; } return A[b]?.[1]; }
   at(l, s, o) { let a = 0, b = l.n - 1; s = Math.max(0, Math.min(l.len, s)); while (b - a > 1) { const m = (a + b) >> 1; l.S[m] <= s ? a = m : b = m; } const p = l.p, i = a * 3, d = l.S[b] - l.S[a] || 1, t = (s - l.S[a]) / d; o.dx = (p[i + 3] - p[i]) / d; o.dz = (p[i + 4] - p[i + 1]) / d; o.x = p[i] + (p[i + 3] - p[i]) * t; o.z = p[i + 1] + (p[i + 4] - p[i + 1]) * t; o.y = p[i + 2] > -9000 ? p[i + 2] + (p[i + 5] - p[i + 2]) * t : null; return o; }
+  coat() { const c = PAL[R() * PAL.length | 0], k = Math.max(0, -this.we) * R() * .6; return k ? c.map((v, i) => v + ([.36, .33, .29][i] - v) * k) : c; } // 車の塗装の古さ
   spawn(P, first) {
-    const D = this.road, o = {}; if (!D) return; const alt = P.y - this.w.heightAt(P.x, P.z), nc = Math.min(150, D.lc / 85), nk = this.cars.filter(c => c.park).length, np = alt > 260 ? 0 : Math.min(NP, D.lp / 26);
+    const D = this.road, o = {}; if (!D) return; const alt = P.y - this.w.heightAt(P.x, P.z), nc = Math.min(150, D.lc / 85 * (1 + this.we * .3)), nk = this.cars.filter(c => c.park).length, np = alt > 260 ? 0 : Math.min(NP, D.lp / 26);
     for (let i = 0; i < (first ? 60 : 5) && this.cars.length - nk < nc; i++) {
       const l = this.pickRoad(D.C, D.lc), s = R() * l.len; this.at(l, s, o); const d = Math.hypot(o.x - P.x, o.z - P.z); if (d > 420 || (d < 90 && !first) || d < 12) continue; const v = R(), ty = l.c > 5 ? 0 : v < .75 ? 0 : v < .91 ? 1 : v < .97 ? 2 : 3; if (this.cars.filter(c => c.ty === ty).length >= CARS[ty].n || this.cars.some(c => c.l === l && Math.abs(c.s - s) < 14)) continue;
-      const dir = l.ow === 1 ? 1 : l.ow === -1 ? -1 : R() < .5 ? 1 : -1; this.cars.push({ l, s, dir, ty, lane: l.ow ? (R() < .5 ? -.24 : .24) * (l.w > 8) : .25, v: 0, vm: [25, 19, 15, 13, 11, 8, 4][l.c] * (.8 + R() * .35), c: ty === 3 ? [.85, .86, .88] : ty === 2 ? BUS[R() * 4 | 0] : PAL[R() * PAL.length | 0], st: 0, pn: 0, x: o.x, y: 0, z: o.z, yaw: null, pt: 0, chk: R() });
+      const dir = l.ow === 1 ? 1 : l.ow === -1 ? -1 : R() < .5 ? 1 : -1; this.cars.push({ l, s, dir, ty, lane: l.ow ? (R() < .5 ? -.24 : .24) * (l.w > 8) : .25, v: 0, vm: [25, 19, 15, 13, 11, 8, 4][l.c] * (.8 + R() * .35), c: ty === 3 ? [.85, .86, .88] : ty === 2 ? BUS[R() * 4 | 0] : this.coat(), st: 0, pn: 0, x: o.x, y: 0, z: o.z, yaw: null, pt: 0, chk: R() });
     }
-    for (let i = 0, k = nk; i < (first ? 90 : 2) && k < Math.min(60, D.lc / 200) && alt < 260; i++) { // 路上駐車
+    for (let i = 0, k = nk; i < (first ? 90 : 2) && k < Math.min(60, D.lc / 200 * (1 + this.we * .4)) && alt < 260; i++) { // 路上駐車
       const l = this.pickRoad(D.C, D.lc), s = R() * l.len; if (l.c < 3 || l.p[2] > -9000) continue; this.at(l, s, o); const sd = R() < .5 ? 1 : -1, of = sd * (l.w / 2 + .7), x = o.x - o.dz * of, z = o.z + o.dx * of, d = Math.hypot(x - P.x, z - P.z); if (d > 230 || d < (first ? 7 : 80) || this.cars.some(c => Math.hypot(c.x - x, c.z - z) < 5.5) || [-2, 0, 2].some(q => this.w.solidAt(x + o.dx * q - o.dz * sd, this.w.heightAt(x, z) + 1, z + o.dz * q + o.dx * sd))) continue; k++;
-      this.cars.push({ park: 1, l, s: -1e9, dir: 0, ty: 0, lane: 9, v: 0, vm: 0, c: PAL[R() * PAL.length | 0], st: 0, pn: 0, x, y: this.w.heightAt(x, z), z, yaw: Math.atan2(o.dx, o.dz) + (R() < .5 ? Math.PI : 0), pt: 0, chk: 0 });
+      this.cars.push({ park: 1, l, s: -1e9, dir: 0, ty: 0, lane: 9, v: 0, vm: 0, c: this.coat(), st: 0, pn: 0, x, y: this.w.heightAt(x, z), z, yaw: Math.atan2(o.dx, o.dz) + (R() < .5 ? Math.PI : 0), pt: 0, chk: 0 });
     }
     for (let i = 0; i < (first ? 90 : 8) && this.men.length < np; i++) {
       const l = this.pickRoad(D.P, D.lp), s = R() * l.len; this.at(l, s, o); const d = Math.hypot(o.x - P.x, o.z - P.z); if (d > 190 || (d < 35 && !first) || d < 4) continue; const sd = R() < .5 ? 1 : -1, off = l.c === 7 ? (R() - .5) * 2 : sd * (l.w / 2 + .8 + R() * 1.6); this.men.push({ l, s, dir: R() < .5 ? 1 : -1, off, v: 1 + R() * .7, st: 0, pn: 0, ph: R() * 6, x: o.x - o.dz * off, y: 0, z: o.z + o.dx * off, yaw: 0, sh: SHIRT[R() * SHIRT.length | 0], sk: SK[R() * SK.length | 0], h: .9 + R() * .18, chk: R() });

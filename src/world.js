@@ -2,6 +2,7 @@ import { FIX } from './tier.js';
 import * as THREE from '../vendor/three.module.min.js';
 import { buildingMat, groundMat, bedMat, U, simple } from './shaders.js';
 import { hash, inPoly } from './meshbuf.js';
+import { ready as weReady, rel } from './wealth.js';
 
 export const C = 40075016.686, N = 48, M = N + 1;
 export const toM = (lat, lon) => [lon / 360 + .5, .5 - Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) / (2 * Math.PI)];
@@ -133,7 +134,8 @@ export class World {
   }
   async reqCell(w, { x, y, key, level, old, d }) {
     const c = { x, y, level, busy: true, used: this.frame, d: 0, n: 0 }, ep = this.epoch; if (old) old.up = true; else this.cells.set(key, c); let r;
-    try { r = await this.pool.call(w, { op: 'cell', x: ((x % 65536) + 65536) % 65536, y, k: this.k, level, d, fast: this.go && Math.hypot(this.go.x, this.go.z) > 120 }); } catch (e) { console.warn('cell', x, y, e.message); setTimeout(() => { if (old) old.up = false; else if (this.cells.get(key) === c) this.cells.delete(key); }, 4000); return; }
+    await weReady; if (ep !== this.epoch) return; const we = rel(...toLL((x + .5) / 65536, (y + .5) / 65536));
+    try { r = await this.pool.call(w, { op: 'cell', we, x: ((x % 65536) + 65536) % 65536, y, k: this.k, level, d, fast: this.go && Math.hypot(this.go.x, this.go.z) > 120 }); } catch (e) { console.warn('cell', x, y, e.message); setTimeout(() => { if (old) old.up = false; else if (this.cells.get(key) === c) this.cells.delete(key); }, 4000); return; }
     if (ep !== this.epoch) return;
     this.install.push(() => {
       if (ep !== this.epoch) return; c.busy = false; c.meta = r.meta; c.n = r.meta.length / 16; c.ri = r.ri; c.pts = r.pts; c.pois = r.pois; c.tg = r.tg; c.skins = []; c.ox = (x / 65536 - this.ox) * this.k; c.oz = (y / 65536 - this.oy) * this.k; c.broken = new Array(c.n); c.used = this.frame; c.maxR = 0; c.top = -1e9; c.tk = (y >> 2) * 16384 + (x >> 2); c.stale = !r.tg && this.formed.has(c.tk);
